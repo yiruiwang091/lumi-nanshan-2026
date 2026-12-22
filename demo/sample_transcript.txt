@@ -1,0 +1,3 @@
+A vector embedding maps text into a high-dimensional space where semantic
+similarity becomes geometric distance. A transformer then uses self-attention
+to decide which tokens matter to one another.
