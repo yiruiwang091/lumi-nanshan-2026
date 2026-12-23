@@ -1,53 +1,103 @@
-# Lumi / 灵犀
+# LUMI 灵犀
 
-A web app that listens to a live technical talk and explains the hard concepts
-in the language of the listener's major, in Chinese and English.
+**一场讲解，千人千解。**
+One presentation. A personalised explanation for everyone.
 
-## Folders
+Lumi is a real-time AI comprehension companion with three connected interfaces:
+a mobile presenter remote, a shared interactive display and private listener portals.
+The LED technology illustrations are original demonstrations and do not describe
+company-specific hardware or imply a partnership.
 
-| Folder | What goes in it |
-| --- | --- |
-| `frontend/` | Screens (planned: React, Vite, TypeScript) |
-| `backend/` | API, speech recognition and AI cards (planned: Python, FastAPI) |
-| `shared/` | The card format and example cards both sides use |
-| `demo/` | Demo speech text and sample results |
-| `tests/` | Tests |
-| `docs/` | Plans and notes |
+## Install (macOS)
 
-## Keep out of git
-
-Put API keys in a `.env` file and private audio in a `recordings/` folder.
-Git ignores both.
-
-## Backend quick start (Person 1)
-
-Python 3.9 or newer is required.
+Requires Python 3.9+ and Node.js 20+. From the repository root:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
-cp .env.example .env
-# Add your own DASHSCOPE_API_KEY to .env; never commit it.
-uvicorn backend.app.main:app --reload
+npm --prefix frontend ci
+test -f .env || cp .env.example .env
 ```
 
-The API documentation is then available at `http://127.0.0.1:8000/docs`.
-For frontend work without an API key, set `LUMI_DEMO_MODE=true` in `.env`.
-Demo mode is deterministic and does not send audio or text to Alibaba Cloud.
+## Install (Windows PowerShell)
 
-Backend endpoints:
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+npm --prefix frontend ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
 
-- `GET /health` — provider readiness without exposing configuration values.
-- `POST /api/v1/transcribe` — short audio upload to Qwen ASR.
-- `POST /api/v1/analyze` — technical-term extraction and bilingual cards.
-- `POST /api/v1/process` — combined audio-to-cards pipeline.
+## Configuration and startup
 
-See [`docs/backend.md`](docs/backend.md) for request details and the shared card
-contract in [`shared/card.schema.json`](shared/card.schema.json).
+Edit the ignored local `.env` with your own Alibaba Cloud Model Studio API key
+and region-specific workspace endpoint. Do not share or commit this file.
+The defaults are `qwen3.8-flash` for text, `qwen-audio-3.0-asr-flash` for
+the existing short audio endpoint, and `fun-asr-realtime` for streaming.
+Enable the required models in Model Studio.
 
-Run tests with:
+Build and serve the frontend and API together:
 
 ```bash
-pytest
+python scripts/start.py
 ```
+
+Offline development (clearly labelled fixture data):
+
+```bash
+python scripts/start.py --demo
+```
+
+Open `http://127.0.0.1:8000/` or the one-laptop demo at
+`http://127.0.0.1:8000/demo`. To use another port add `--port 8002`.
+See [local network and backup instructions](docs/product-demo.md).
+
+## Routes
+
+| Route | Experience |
+| --- | --- |
+| `/` | Landing |
+| `/create` | Create and share a session |
+| `/presenter/:sessionId` | Presenter remote (private token required) |
+| `/display/:sessionId` | Shared display (public read-only or private control) |
+| `/join`, `/join/:sessionId` | Join and choose a major |
+| `/listener/:sessionId` | Private listener portal |
+| `/demo` | Four live session interfaces on a laptop |
+| `/docs` | FastAPI interactive API documentation |
+| `/health` | Local health and provider configuration status |
+
+The original `/api/v1/transcribe`, `/api/v1/analyze`, and
+`/api/v1/process` remain available. See [backend API contract](docs/backend.md).
+The session API provides `POST /api/v1/sessions`, session lookup and listener
+join. The roles communicate via `/ws/{sessionId}`.
+
+## Development and tests
+
+```bash
+python -m pytest
+npm --prefix frontend run build
+npm --prefix frontend run test:e2e
+```
+
+The browser suite uses installed Google Chrome and runs a development backend on
+port 8001. It creates real independent WebSocket connections and captures screenshots.
+For iterative frontend work, run the API on port 8000 and
+`npm --prefix frontend run dev` in a second terminal; Vite proxies API and WebSocket traffic.
+
+## Demonstration
+
+- [40-second LED demonstration script](demo/led_talk_40s.md)
+- [Two phones and laptop, privacy, recording, backup and remaining risks](docs/product-demo.md)
+
+## Repository layout
+
+- `backend/app/` — FastAPI, AI providers, session state and streaming ASR
+- `frontend/` — React/TypeScript UI and browser tests
+- `shared/` — slide concept metadata and original bilingual card schema
+- `demo/` — demonstration scripts
+- `tests/` — API, provider and session tests
+- `docs/` — integration contracts and demo runbook

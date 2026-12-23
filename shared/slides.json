@@ -1,0 +1,53 @@
+[
+  {
+    "id": "led",
+    "title_zh": "LED 显示原理",
+    "title_en": "How LED Displays Work",
+    "subtitle_zh": "从三色光到一幅图像",
+    "subtitle_en": "Three colours. Infinite images.",
+    "concepts": [
+      {
+        "id": "rgb",
+        "term_zh": "RGB 三原色",
+        "term_en": "RGB Subpixels",
+        "description": "Red, green and blue light components can be varied in intensity to create perceived colours through additive mixing.",
+        "box": [0.1, 0.16, 0.8, 0.64],
+        "source": "Illustrative LED display diagram"
+      }
+    ]
+  },
+  {
+    "id": "pitch",
+    "title_zh": "像素间距",
+    "title_en": "Pixel Pitch",
+    "subtitle_zh": "微小的距离，改变观看体验",
+    "subtitle_en": "Small distances. A different viewing experience.",
+    "concepts": [
+      {
+        "id": "pixel-pitch",
+        "term_zh": "像素间距",
+        "term_en": "Pixel Pitch",
+        "description": "Pixel pitch is the centre-to-centre distance between adjacent pixels, usually measured in millimetres. At the same physical display size, a smaller pitch allows more pixels to fit. Ideal pitch depends on viewing distance and use case.",
+        "box": [0.04, 0.15, 0.92, 0.74],
+        "source": "Illustrative comparison, not product specifications"
+      }
+    ]
+  },
+  {
+    "id": "resolution",
+    "title_zh": "显示分辨率",
+    "title_en": "Display Resolution",
+    "subtitle_zh": "相同画面，更多细节",
+    "subtitle_en": "The same image, more detail.",
+    "concepts": [
+      {
+        "id": "resolution",
+        "term_zh": "显示分辨率",
+        "term_en": "Display Resolution",
+        "description": "Resolution is the number of addressable pixels across the width and height. More samples can represent finer detail; resolution alone does not determine physical display size or viewing distance.",
+        "box": [0.05, 0.15, 0.9, 0.76],
+        "source": "Illustrative spatial sampling comparison"
+      }
+    ]
+  }
+]

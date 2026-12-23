@@ -5,11 +5,13 @@ from __future__ import annotations
 import mimetypes
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional, Tuple
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import Settings
 from backend.app.errors import InvalidAudio, LumiError
@@ -23,6 +25,7 @@ from backend.app.models import (
 from backend.app.providers import AIProvider
 from backend.app.providers.demo import DemoProvider
 from backend.app.providers.qwen import QwenProvider
+from backend.app.sessions import SessionManager
 
 
 SUPPORTED_AUDIO_TYPES = {
@@ -96,13 +99,18 @@ def create_app(
         if provider is not None
         else (DemoProvider() if settings.demo_mode else QwenProvider(settings))
     )
+    sessions = SessionManager(settings, active_provider)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
-        close = getattr(active_provider, "aclose", None)
-        if close is not None:
-            await close()
+        await sessions.start()
+        try:
+            yield
+        finally:
+            await sessions.close()
+            close = getattr(active_provider, "aclose", None)
+            if close is not None:
+                await close()
 
     app = FastAPI(
         title="Lumi API",
@@ -112,6 +120,8 @@ def create_app(
     )
     app.state.settings = settings
     app.state.provider = active_provider
+    app.state.sessions = sessions
+    app.include_router(sessions.router)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -191,6 +201,17 @@ def create_app(
             )
         )
         return ProcessResponse(transcription=transcription, analysis=analysis)
+
+    frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (frontend / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/{path:path}", include_in_schema=False)
+    async def frontend_page(path: str = ""):
+        if path.startswith(("api/", "ws/")) or not (frontend / "index.html").exists():
+            raise HTTPException(404, "Not found. Build the frontend with npm run build.")
+        return FileResponse(frontend / "index.html")
 
     return app
 
