@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
-<title>Lumi 灵犀 v0.5</title>
+<title>致知 LUMI v0.5</title>
 <meta name="claude:search" content="讲解理解助手原型，分听众和讲解者两个面板。听众看逐字字幕，点黄色难词弹出中英双语解释卡片，可切换专业，可搜索选择任意专业（含自定义小众专业），底部悬浮提问栏一直可见，带最近搜索记录。讲解者面板只有困惑时间线和听众问题列表，时间线显示讲到哪里时大家最困惑。深色手机界面。">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -47,7 +47,7 @@
 <!-- ========== 首页：选择身份 ========== -->
 <div class="page center" id="pageRole">
   <div class="orb"></div>
-  <h1>Lumi 灵犀</h1>
+  <h1>致知 LUMI</h1>
   <p class="sub">听见，更听懂</p>
   <button class="big" id="goListener"><span class="ic">🎧</span><span>我是听众<small>看字幕、点难词、随时提问</small></span></button>
   <button class="big" id="goSpeaker"><span class="ic">🎤</span><span>我是讲解者<small>看听众卡在哪里、问了什么</small></span></button>
@@ -117,7 +117,7 @@
 <div class="page hidden" id="pageMain" style="padding-bottom: calc(env(safe-area-inset-bottom) + 84px)">
   <div class="top">
     <button class="back" data-go="pageRole" aria-label="返回">←</button>
-    <span class="logo">Lumi 灵犀</span>
+    <span class="logo">致知 LUMI</span>
     <button class="badge" id="switchBtn"><span id="majorName"></span> ▾</button>
   </div>
   <p class="label">实时字幕</p>
