@@ -63,6 +63,8 @@ import {
 } from "./session";
 import { useAudio } from "./audio";
 import { Orb, slides, SlideVisual } from "./visuals";
+import { LiveListener } from "./live/LiveListener";
+import { LiveSpeaker } from "./live/LiveSpeaker";
 import "./styles.css";
 
 const TITLE = "探索 LED 显示技术 · Exploring LED Display Technology";
@@ -1570,6 +1572,8 @@ function App() {
           element={<SessionRoute role="listener" />}
         />
         <Route path="/demo" element={<Demo />} />
+        <Route path="/live" element={<LiveListener />} />
+        <Route path="/live/speaker" element={<LiveSpeaker />} />
         <Route path="*" element={<Landing />} />
       </Routes>
     </BrowserRouter>
