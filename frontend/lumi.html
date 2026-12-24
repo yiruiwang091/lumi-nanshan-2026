@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<title>Lumi 灵犀 v0.5</title>
+<meta name="claude:search" content="讲解理解助手原型，分听众和讲解者两个面板。听众看逐字字幕，点黄色难词弹出中英双语解释卡片，可切换专业，可搜索选择任意专业（含自定义小众专业），底部悬浮提问栏一直可见，带最近搜索记录。讲解者面板只有困惑时间线和听众问题列表，时间线显示讲到哪里时大家最困惑。深色手机界面。">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+         background: #0d1117; color: #e8edf3; overflow: hidden; }
+  button, input { font: inherit; color: inherit; }
+  .page { position: fixed; inset: 0; margin: 0 auto; max-width: 560px; display: flex; flex-direction: column;
+          padding: calc(env(safe-area-inset-top) + 16px) 18px calc(env(safe-area-inset-bottom) + 16px); }
+  .hidden { display: none !important; }
+  .muted { color: #8794a5; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* 首页：选身份 / 选专业 */
+  .center { justify-content: center; }
+  .orb { width: 92px; height: 92px; border-radius: 50%; margin: 0 auto 26px;
+         background: radial-gradient(circle at 35% 35%, #bfe6ff, #4c8dff 55%, #26307a);
+         box-shadow: 0 0 60px #4c8dff88; animation: breathe 3s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.08); box-shadow: 0 0 90px #4c8dffaa; } }
+  h1 { text-align: center; font-weight: 600; font-size: 26px; margin: 0 0 8px; }
+  .sub { text-align: center; color: #9aa7b6; font-size: 15px; line-height: 1.6; margin: 0 0 32px; }
+  .big { display: flex; align-items: center; gap: 14px; width: 100%; padding: 18px 20px; margin-bottom: 14px;
+         border-radius: 18px; border: 1px solid #2c3644; background: #161d27; font-size: 18px; text-align: left; cursor: pointer; }
+  .big:active { border-color: #4c8dff; transform: scale(.98); }
+  .big .ic { font-size: 28px; }
+  .big small { display: block; color: #9aa7b6; font-size: 13px; margin-top: 2px; }
+  .link { background: none; border: none; color: #8794a5; margin-top: 10px; padding: 10px; cursor: pointer; }
+
+  /* 顶栏 */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .logo { font-weight: 600; font-size: 18px; }
+  .back { width: 40px; height: 40px; border-radius: 12px; border: 1px solid #2c3644; background: #161d27; cursor: pointer; }
+  .badge { padding: 8px 14px; border-radius: 20px; border: 1px solid #2f4a75; background: #1d2a3d;
+           color: #9cc3ff; font-size: 14px; cursor: pointer; }
+  .label { color: #8794a5; font-size: 12px; margin: 0 0 8px; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+
+<!-- ========== 首页：选择身份 ========== -->
+<div class="page center" id="pageRole">
+  <div class="orb"></div>
+  <h1>Lumi 灵犀</h1>
+  <p class="sub">听见，更听懂</p>
+  <button class="big" id="goListener"><span class="ic">🎧</span><span>我是听众<small>看字幕、点难词、随时提问</small></span></button>
+  <button class="big" id="goSpeaker"><span class="ic">🎤</span><span>我是讲解者<small>看听众卡在哪里、问了什么</small></span></button>
+</div>
+
+<!-- ========== 听众：选择专业 ========== -->
+<style>
+  .pick-head h1 { text-align: left; font-size: 24px; margin: 6px 0 6px; }
+  .pick-head p { margin: 0 0 16px; color: #9aa7b6; font-size: 14px; line-height: 1.6; }
+  .search { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 16px; border-radius: 25px;
+            border: 1px solid #2f4a75; background: #121a26; }
+  .search:focus-within { border-color: #4c8dff; }
+  .search input { flex: 1; min-width: 0; height: 100%; border: none; background: none; outline: none; font-size: 16px; }
+  .m-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 16px; padding-bottom: 8px; }
+  .m-group { color: #8794a5; font-size: 12px; letter-spacing: 1px; margin: 14px 0 8px; }
+  .m-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .m-chip { padding: 9px 14px; border-radius: 18px; border: 1px solid #2c3644; background: #161d27; font-size: 15px; cursor: pointer; }
+  .m-chip.on { border-color: #4c8dff; color: #9cc3ff; }
+  .m-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 14px 6px;
+           border: none; border-bottom: 1px solid #1f2834; background: none; text-align: left; font-size: 16px; cursor: pointer; }
+  .m-row small { color: #8794a5; font-size: 13px; margin-left: 8px; }
+  .m-row .grp { color: #5f6c7d; font-size: 12px; }
+  .m-custom { margin-top: 14px; padding: 14px; border-radius: 14px; border: 1px dashed #3b6fe099; background: #3b6fe014;
+              width: 100%; text-align: left; font-size: 15px; line-height: 1.6; cursor: pointer; }
+  .m-custom b { color: #9cc3ff; font-weight: 600; }
+  .m-custom span { display: block; color: #8794a5; font-size: 13px; }
+</style>
+<div class="page hidden" id="pagePick">
+  <div class="top">
+    <button class="back" id="pickBack" aria-label="返回">←</button>
+    <span class="logo">选择你的专业</span>
+    <span style="width:40px"></span>
+  </div>
+  <div class="pick-head">
+    <h1>你学的是什么？</h1>
+    <p>Lumi 会用你熟悉的知识来解释难词。没有找到也没关系，直接输入你的专业。</p>
+  </div>
+  <label class="search"><span class="muted">🔍</span>
+    <input id="majorInput" placeholder="搜索专业，比如：数学、VR、护理" autocomplete="off" enterkeyhint="done">
+  </label>
+  <div class="m-list" id="majorList"></div>
+</div>
+
+<!-- ========== 听众：主界面 ========== -->
+<style>
+  .subtitle { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; border-radius: 16px;
+              background: #121821; border: 1px solid #222b38; font-size: 19px; line-height: 1.9; }
+  .subtitle:empty::before { content: "点下面的「开始」播放讲解字幕"; color: #5f6c7d; font-size: 15px; }
+  .term { color: #ffd76a; background: #ffd76a22; border: none; border-bottom: 1px dashed #ffd76a88;
+          border-radius: 4px; padding: 1px 4px; margin: 0 1px; line-height: inherit; cursor: pointer; }
+  .term.active { background: #ffd76a; color: #1a1400; }
+  .term.new { animation: glow 1.2s ease 2; }
+  @keyframes glow { 50% { box-shadow: 0 0 12px #ffd76a; } }
+  .cursor { display: inline-block; width: 2px; height: 1.1em; background: #4c8dff; vertical-align: -3px;
+            animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .chips { display: flex; gap: 8px; overflow-x: auto; min-height: 40px; margin-top: 10px; padding-bottom: 4px; }
+  .chip { flex: none; padding: 8px 14px; border-radius: 18px; border: 1px solid #ffd76a66;
+          background: transparent; color: #ffd76a; font-size: 14px; cursor: pointer; }
+  .chip.active { background: #ffd76a; color: #1a1400; }
+  .chips:empty::before { content: "点字幕里的黄色难词看解释"; color: #5f6c7d; font-size: 13px; align-self: center; }
+  .controls { display: flex; gap: 10px; margin-top: 12px; }
+  .btn { flex: 1; min-height: 48px; border-radius: 14px; border: 1px solid #3a4658; background: #1a222e; font-size: 15px; cursor: pointer; }
+  .btn.primary { flex: 2; background: #3b6fe0; border-color: #3b6fe0; font-weight: 600; }
+  .btn:active { transform: scale(.97); }
+</style>
+<div class="page hidden" id="pageMain" style="padding-bottom: calc(env(safe-area-inset-bottom) + 84px)">
+  <div class="top">
+    <button class="back" data-go="pageRole" aria-label="返回">←</button>
+    <span class="logo">Lumi 灵犀</span>
+    <button class="badge" id="switchBtn"><span id="majorName"></span> ▾</button>
+  </div>
+  <p class="label">实时字幕</p>
+  <div class="subtitle" id="subtitle"></div>
+  <div class="chips" id="chips"></div>
+  <div class="controls">
+    <button class="btn" id="restartBtn">⟲ 重来</button>
+    <button class="btn primary" id="playBtn">▶ 开始</button>
+  </div>
+</div>
+
+<!-- ========== 悬浮提问栏：听众页一直显示，盖在卡片面板上面 ========== -->
+<style>
+  .askbar { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 14px); z-index: 12;
+            margin: 0 auto; max-width: 560px; padding: 0 18px; }
+  .askbar form { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 6px 0 16px; border-radius: 25px;
+                 border: 1px solid #2a3547; background: rgba(20, 28, 40, .82);
+                 -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 6px 24px #0006; transition: border-color .2s; }
+  .askbar form:focus-within { border-color: #4c8dff; }
+  .askbar input { flex: 1; min-width: 0; height: 100%; border: none; background: none; outline: none; font-size: 16px; }
+  .askbar input::placeholder { color: #6f7c8d; }
+  .askbar .go { width: 38px; height: 38px; border-radius: 50%; border: none; background: #2a3547; color: #8794a5;
+                font-size: 17px; cursor: pointer; transition: .2s; }
+  .askbar .go.ready { background: #3b6fe0; color: #fff; }
+  .history { position: absolute; left: 18px; right: 18px; bottom: 58px; padding: 8px; border-radius: 16px;
+             background: #182131; border: 1px solid #2c3a52; box-shadow: 0 8px 30px #0008; }
+  .history-head { display: flex; justify-content: space-between; padding: 4px 8px 8px; font-size: 12px; color: #8794a5; }
+  .history-head button { background: none; border: none; color: #8794a5; font-size: 12px; cursor: pointer; }
+  .h-item { display: flex; align-items: center; gap: 10px; padding-left: 6px; }
+  .h-item .q { flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 10px 6px; border-radius: 10px;
+               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .h-item .q:hover { background: #ffffff0d; }
+  .h-item .x { background: none; border: none; color: #5f6c7d; padding: 8px 10px; cursor: pointer; }
+</style>
+<div class="askbar hidden" id="askBar">
+  <div class="history hidden" id="history"></div>
+  <form id="askForm" autocomplete="off">
+    <span class="muted">🔍</span>
+    <input id="askInput" placeholder="有新问题？追问 Lumi" enterkeyhint="search">
+    <button class="go" id="askGo" aria-label="提问">↑</button>
+  </form>
+</div>
+
+<!-- ========== 讲解者面板：只有两块——困惑时间线 + 听众问题 ========== -->
+<style>
+  #pageSpeaker { overflow-y: auto; }
+  .summary { margin: 0 0 22px; font-size: 15px; color: #9aa7b6; line-height: 1.6; }
+  .summary b { color: #e8edf3; font-weight: 600; }
+  .summary .hot { color: #ffd76a; }
+  .sec { margin-bottom: 26px; }
+  .sec-title { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 12px; }
+  .sec-title h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  .sec-title span { font-size: 12px; color: #5f6c7d; }
+  /* 困惑时间线 */
+  .tl { display: flex; align-items: flex-end; gap: 3px; height: 84px; }
+  .tl button { flex: 1; min-width: 0; padding: 0; border: none; border-radius: 3px 3px 0 0; cursor: pointer;
+               background: #ffd76a; transition: opacity .2s; }
+  .tl button.sel { outline: 2px solid #fff; outline-offset: 1px; }
+  .axis { position: relative; height: 22px; margin-top: 6px; border-top: 1px solid #2a3547; font-size: 11px; color: #5f6c7d; }
+  .axis span { position: absolute; top: 4px; }
+  .dot { position: absolute; top: -4px; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; background: #ffd76a; }
+  .moment { margin-top: 10px; padding: 14px 16px; border-radius: 14px; background: #161d27; font-size: 15px; line-height: 1.7; }
+  .moment .when { display: block; font-size: 12px; color: #8794a5; margin-bottom: 4px; }
+  .moment mark { background: #ffd76a33; color: #ffd76a; border-radius: 3px; padding: 0 2px; }
+  /* 问题列表 */
+  .q { display: flex; gap: 12px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid #1f2834; }
+  .q-body { flex: 1; min-width: 0; }
+  .q-text { font-size: 16px; line-height: 1.6; margin: 0 0 4px; }
+  .q-meta { font-size: 12px; color: #8794a5; }
+  .q-meta .n { color: #9cc3ff; }
+  .check { flex: none; width: 30px; height: 30px; margin-top: 2px; border-radius: 50%; border: 1.5px solid #3a4658;
+           background: none; color: transparent; font-size: 15px; cursor: pointer; }
+  .check:hover { border-color: #8fe0b6; color: #8fe0b6; }
+  .q.done .q-text { color: #5f6c7d; text-decoration: line-through; }
+  .q.done .check { border-color: #2e7d5a; background: #2e7d5a; color: #fff; }
+  .fold { width: 100%; margin-top: 8px; padding: 12px; border: none; background: none; color: #8794a5; font-size: 13px; cursor: pointer; }
+  .empty { padding: 24px; text-align: center; color: #5f6c7d; }
+  .foot { text-align: center; padding: 8px 0 20px; }
+  .foot button { background: none; border: none; color: #5f6c7d; font-size: 13px; padding: 10px; cursor: pointer; }
+</style>
+<div class="page hidden" id="pageSpeaker">
+  <div class="top">
+    <button class="back" data-go="pageRole" aria-label="返回">←</button>
+    <span class="logo">讲解者面板</span>
+    <span style="width:40px"></span>
+  </div>
+  <p class="summary" id="summary"></p>
+  <div class="sec">
+    <div class="sec-title"><h2>困惑时间线</h2><span>越高 = 越多人在这时点开难词或提问</span></div>
+    <div class="tl" id="tl"></div>
+    <div class="axis" id="axis"></div>
+    <div class="moment" id="moment"></div>
+  </div>
+  <div class="sec">
+    <div class="sec-title"><h2>听众的问题</h2><span>相同问题已合并</span></div>
+    <div id="qs"></div>
+  </div>
+  <div class="foot"><button id="resetBtn">清空所有数据</button></div>
+</div>
+
+<!-- ========== 底部弹出面板（词条解释 / 提问结果） ========== -->
+<style>
+  .backdrop { position: fixed; inset: 0; background: #0008; opacity: 0; pointer-events: none; transition: .25s; z-index: 10; }
+  .backdrop.show { opacity: 1; pointer-events: auto; }
+  .sheet { position: fixed; left: 10px; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 76px); margin: 0 auto; max-width: 540px;
+           max-height: calc(100vh - 170px); overflow-y: auto; z-index: 11; padding: 10px 20px 20px; border-radius: 22px;
+           background: #172235; border: 1px solid #3b6fe066; transform: translateY(calc(100% + 120px)); transition: transform .3s ease; }
+  .sheet.show { transform: none; }
+  .grab { width: 40px; height: 5px; border-radius: 3px; background: #3a4658; margin: 0 auto 14px; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .sheet h2 { margin: 0; font-size: 23px; color: #ffd76a; }
+  .sheet h2.q { color: #e8edf3; font-size: 20px; line-height: 1.5; }
+  .en-term { color: #9aa7b6; margin: 2px 0 16px; }
+  .close { flex: none; width: 36px; height: 36px; border-radius: 50%; border: none; background: #24314a; color: #9aa7b6; font-size: 20px; cursor: pointer; }
+  .tag { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 8px; margin-bottom: 6px; }
+  .tag.plain { background: #3b6fe033; color: #9cc3ff; }
+  .tag.major { background: #a55bd833; color: #d9b3f5; }
+  .tag.precise { background: #2e7d5a33; color: #8fe0b6; }
+  .tag.ai { background: #ffffff14; color: #c9d3df; }
+  .zh { font-size: 17px; line-height: 1.7; margin: 0 0 6px; }
+  .en { font-size: 14px; line-height: 1.6; color: #a9b6c6; margin: 0 0 16px; }
+  .divider { border-top: 1px solid #2a3547; margin: 2px 0 16px; }
+  .follow { width: 100%; min-height: 46px; margin-top: 4px; border-radius: 14px; border: 1px solid #2f4a75; background: #1d2a3d; color: #9cc3ff; cursor: pointer; }
+  .placeholder { padding: 14px; border-radius: 12px; border: 1px dashed #3a4658; color: #8794a5; font-size: 14px; line-height: 1.6; margin-bottom: 16px; }
+  .sent { font-size: 13px; color: #8fe0b6; }
+</style>
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet"></div>
+
+<script>
+{
+/* =====================================================================
+   ★ 你只需要改这里 ★（和之前版本的 DATA 完全一样）
+   - speech：整段稿子
+   - terms：难词列表，每个词有
+       plain：大白话解释（所有人都看）
+       by_major：结合专业的补充（可选，没有就不写）
+       precise：准确地说（所有人都看）
+   ===================================================================== */
+const DATA = {
+  "speech": "量子计算机利用量子叠加和量子纠缠等特性，在某些特定问题上，能够展现出不同于经典计算机的计算能力。不过，量子比特非常脆弱，一点点干扰就会导致退相干，所以目前的研究重点之一，就是让量子状态保持得更久。",
+  "terms": [
+    {
+      "term": "量子叠加", "term_en": "Superposition",
+      "plain": {
+        "zh": "想象一枚在空中旋转的硬币：落地前，它既不是正面也不是反面，两种可能都还在。量子比特在被测量前也是这样，一测量就像硬币落地，只会得到 0 或 1。",
+        "en": "Picture a coin spinning in the air: before it lands, it is neither heads nor tails. A qubit is like that until measured, then it lands on 0 or 1."
+      },
+      "by_major": {
+        "maths": {
+          "zh": "学过向量的话：量子比特的状态就像二维空间里的一个向量，|0⟩ 和 |1⟩ 是两个基向量，叠加就是它们的线性组合 α|0⟩ + β|1⟩。",
+          "en": "If you know vectors: a qubit's state is a 2D vector, |0⟩ and |1⟩ are the basis, and superposition is the combination α|0⟩ + β|1⟩."
+        }
+      },
+      "precise": {
+        "zh": "和硬币不同的是，量子的几种可能性可以像波一样互相加强或抵消。量子计算正是利用这一点，让错误答案相互抵消、正确答案被放大。",
+        "en": "Unlike a coin, quantum possibilities can reinforce or cancel like waves. Quantum computing uses this to cancel wrong answers and boost the right one."
+      }
+    },
+    {
+      "term": "量子纠缠", "term_en": "Entanglement",
+      "plain": {
+        "zh": "两枚“配成一对”的量子硬币：不管把它们分开多远，只要看到其中一枚的结果，另一枚的结果也就随之确定了。",
+        "en": "Two paired quantum coins: however far apart they are, once you see one result, the other one is settled too."
+      },
+      "by_major": {
+        "maths": {
+          "zh": "用概率论的话说：两个量子比特的联合分布无法拆成“各自的分布相乘”，所以它们不是相互独立的。",
+          "en": "In probability terms: their joint distribution cannot be split into a product of separate ones, so they are not independent."
+        }
+      },
+      "precise": {
+        "zh": "两个量子比特共享同一个状态，不能分开单独描述，测量结果相互关联。但这种关联不能用来瞬间传递信息。",
+        "en": "Two qubits share one state and cannot be described separately, so their results are correlated. This cannot be used to send messages instantly."
+      }
+    },
+    {
+      "term": "退相干", "term_en": "Decoherence",
+      "plain": {
+        "zh": "量子状态非常“娇气”：一点点热、震动或电磁干扰，就会让那枚旋转的硬币提前落地，量子的优势也就没了。",
+        "en": "Quantum states are fragile: a little heat, vibration or radiation makes the spinning coin land early, and the quantum advantage is gone."
+      },
+      "by_major": {
+        "digital_media": {
+          "zh": "做过视频或音频的话会很熟悉：信号在传输中不断混进噪声，细节一点点丢失。量子信息也会被环境的“噪声”慢慢冲掉，而且丢了很难找回来。",
+          "en": "Like a video or audio signal picking up noise until detail is lost, quantum information gets washed out by noise from its surroundings."
+        }
+      },
+      "precise": {
+        "zh": "量子系统和周围环境发生相互作用后，会失去叠加和纠缠，变回普通的确定状态。这是量子计算机容易出错、需要极低温和严密隔离的主要原因。",
+        "en": "Interaction with the environment destroys superposition and entanglement. It is the main reason quantum computers make errors and need extreme cooling and isolation."
+      }
+    }
+  ]
+};
+
+/* 字幕速度：每秒出现几个字 */
+const CHARS_PER_SECOND = 3;
+
+/* ===================== 下面的代码一般不用动 ===================== */
+/* 专业列表：key 要和 DATA 里 by_major 的键对应；aliases 是搜索时也能匹配的别名 */
+const MAJORS = [
+  ["理工", [["maths", "数学", "Mathematics", "应用数学 数理"], ["statistics", "统计学", "Statistics", "数据 数据科学"],
+           ["physics", "物理学", "Physics", "应用物理"], ["chemistry", "化学", "Chemistry", "化工"],
+           ["computer_science", "计算机科学", "Computer Science", "CS 编程 软件 IT"], ["ai", "人工智能", "AI", "机器学习 大模型"],
+           ["electrical_engineering", "电子工程", "Electrical Engineering", "电气 通信 电子信息"],
+           ["mechanical_engineering", "机械工程", "Mechanical Engineering", "机械 自动化"],
+           ["civil_engineering", "土木工程", "Civil Engineering", "土木 结构"], ["architecture", "建筑学", "Architecture", "建筑 城市规划"],
+           ["biology", "生物学", "Biology", "生物科学 生命科学 生物技术"], ["environment", "环境科学", "Environmental Science", "环境 生态"]]],
+  ["传媒与设计", [["digital_media", "数字媒体", "Digital Media", "新媒体 数媒"], ["vr", "虚拟现实 / 沉浸式媒体", "VR / Immersive Media", "VR AR XR MR 沉浸式 元宇宙"],
+           ["journalism", "新闻传播", "Journalism & Communication", "新闻 传播 传媒"], ["film", "影视制作", "Film & TV", "电影 影视 导演 摄影"],
+           ["animation", "动画", "Animation", "三维 3D"], ["game_design", "游戏设计", "Game Design", "游戏开发"],
+           ["interaction_design", "交互设计", "Interaction Design", "UX UI 用户体验 产品设计"],
+           ["visual_design", "视觉传达设计", "Visual Communication", "平面设计 视觉设计"], ["advertising", "广告学", "Advertising", "广告 品牌"]]],
+  ["商科与经济", [["economics", "经济学", "Economics", "经济"], ["finance", "金融", "Finance", "金融学 投资 银行"],
+           ["accounting", "会计", "Accounting", "会计学 审计 财务"], ["marketing", "市场营销", "Marketing", "营销 市场"],
+           ["business", "工商管理", "Business Administration", "管理 MBA 商科"]]],
+  ["医学与健康", [["medicine", "临床医学", "Medicine", "医学 医生"], ["nursing", "护理学", "Nursing", "护理 护士"],
+           ["pharmacy", "药学", "Pharmacy", "药剂 制药"], ["psychology", "心理学", "Psychology", "心理 应用心理"],
+           ["public_health", "公共卫生", "Public Health", "预防医学 流行病"]]],
+  ["农林与动物", [["agriculture", "农学", "Agriculture", "农业 种植 作物"], ["animal_science", "动物科学", "Animal Science", "畜牧 养殖 动物"],
+           ["veterinary", "动物医学", "Veterinary Medicine", "兽医 动物医学"]]],
+  ["人文社科", [["law", "法学", "Law", "法律"], ["linguistics", "语言学", "Linguistics", "语言"],
+           ["computational_linguistics", "计算语言学", "Computational Linguistics", "自然语言处理 NLP"],
+           ["foreign_languages", "外国语言文学", "Foreign Languages", "英语 日语 翻译"], ["education", "教育学", "Education", "教育 师范"],
+           ["history", "历史学", "History", "历史"], ["philosophy", "哲学", "Philosophy", "哲学"],
+           ["sociology", "社会学", "Sociology", "社会工作 社工"], ["international_relations", "国际关系", "International Relations", "国际政治 外交"]]],
+  ["艺术", [["music", "音乐", "Music", "音乐学 作曲 声乐"], ["fine_art", "美术", "Fine Art", "绘画 雕塑 艺术"]]]
+].map(([group, list]) => ({ group, list: list.map(([key, name, en, aliases]) => ({ key, name, en, aliases, group })) }));
+const ALL_MAJORS = MAJORS.flatMap(g => g.list);
+const STORE_KEY = "lumi.store.v2", HISTORY_KEY = "lumi.history.v1";
+let major = ALL_MAJORS[0], pickFromMain = false, shown = 0, timer = null, openTerm = null, sheetMode = null, lastQuestion = null;
+const newTerms = new Set();
+const termPositions = DATA.terms.map(t => ({ ...t, start: DATA.speech.indexOf(t.term) }))
+                                .filter(t => t.start >= 0).sort((a, b) => a.start - b.start);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const appeared = () => termPositions.filter(t => shown >= t.start + t.term.length);
+
+/* ---------- 共享数据：听众的提问和点开记录（目前存在本机浏览器里，接后端后改成接口） ---------- */
+function load(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; } }
+function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+function getStore() {
+  let s = load(STORE_KEY, null);
+  if (!s) {   // 第一次打开：放一些示例数据，方便演示讲解者面板（标有“示例”）
+    const now = Date.now(), at = term => { const t = termPositions.find(x => x.term === term); return t ? t.start + t.term.length : 0; };
+    const events = [];
+    [["量子叠加", 9, 3], ["量子纠缠", 14, 4], ["退相干", 6, 5]].forEach(([term, n, spread]) => {
+      for (let i = 0; i < n; i++) events.push({ kind: "open", term, pos: at(term) + (i * 7) % (spread * 2 + 1), sample: true });
+    });
+    s = { sample: true, events, questions: [
+      { text: "量子叠加和量子纠缠有什么关系？", terms: ["量子叠加", "量子纠缠"], pos: at("量子纠缠") + 4, t: now - 600000, n: 4, done: false },
+      { text: "既然退相干这么容易发生，现在的量子计算机怎么解决？", terms: ["退相干"], pos: at("退相干") + 6, t: now - 420000, n: 3, done: false },
+      { text: "量子纠缠为什么不能用来瞬间传递信息？", terms: ["量子纠缠"], pos: at("量子纠缠") + 8, t: now - 300000, n: 2, done: false },
+      { text: "量子计算机什么时候能用在普通电脑上？", terms: [], pos: 50, t: now - 120000, n: 1, done: false }
+    ] };
+    save(STORE_KEY, s);
+  }
+  return s;
+}
+function addOpen(term) { const s = getStore(); s.events.push({ kind: "open", term, pos: shown }); save(STORE_KEY, s); }
+function addQuestion(text, terms) {
+  const s = getStore();
+  const same = s.questions.find(q => q.text === text);
+  if (same) { same.n++; same.t = Date.now(); same.done = false; }
+  else s.questions.push({ text, terms, pos: shown, t: Date.now(), n: 1, done: false });
+  s.events.push({ kind: "ask", pos: shown });
+  save(STORE_KEY, s);
+}
+
+/* ---------- 页面切换 ---------- */
+function show(id) {
+  ["pageRole", "pagePick", "pageMain", "pageSpeaker"].forEach(p => $(p).classList.toggle("hidden", p !== id));
+  $("askBar").classList.toggle("hidden", id !== "pageMain");
+  closeSheet();
+  if (id !== "pageMain") pause();
+  if (id === "pageSpeaker") renderSpeaker();
+}
+document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => show(b.dataset.go));
+$("goListener").onclick = () => openPicker(false);
+$("goSpeaker").onclick = () => show("pageSpeaker");
+
+/* ---------- 听众：字幕和难词 ---------- */
+function renderSubtitle() {
+  const text = DATA.speech.slice(0, shown);
+  let html = "", i = 0;
+  termPositions.forEach((t, idx) => {
+    const end = t.start + t.term.length;
+    if (end > text.length) return;
+    html += esc(text.slice(i, t.start));
+    const cls = "term" + (openTerm === t ? " active" : "") + (newTerms.has(t) ? " new" : "");
+    html += '<button class="' + cls + '" data-idx="' + idx + '">' + esc(t.term) + "</button>";
+    i = end;
+  });
+  html += esc(text.slice(i));
+  if (timer) html += '<span class="cursor"></span>';
+  const box = $("subtitle");
+  box.innerHTML = html;
+  box.scrollTop = box.scrollHeight;
+}
+function renderChips() {
+  $("chips").innerHTML = appeared().map(t => '<button class="chip' + (openTerm === t ? " active" : "") +
+    '" data-idx="' + termPositions.indexOf(t) + '">' + esc(t.term) + "</button>").join("");
+}
+
+/* ---------- 底部面板：词条解释 ---------- */
+function block(tag, cls, x) {
+  return '<span class="tag ' + cls + '">' + tag + '</span><p class="zh">' + esc(x.zh) + '</p><p class="en">' + esc(x.en) + "</p>";
+}
+function openSheet(html) {
+  $("sheet").innerHTML = '<div class="grab"></div>' + html;
+  $("sheet").classList.add("show"); $("backdrop").classList.add("show");
+  $("sheet").scrollTop = 0;
+  const c = $("closeSheet"); if (c) c.onclick = closeSheet;
+}
+function closeSheet() {
+  openTerm = null; sheetMode = null;
+  $("sheet").classList.remove("show"); $("backdrop").classList.remove("show");
+  renderSubtitle(); renderChips();
+}
+function renderTermSheet() {
+  const t = openTerm, m = (t.by_major || {})[major.key];
+  openSheet('<div class="sheet-head"><div><h2>' + esc(t.term) + '</h2><div class="en-term">' + esc(t.term_en) +
+    '</div></div><button class="close" id="closeSheet" aria-label="关闭">×</button></div>' +
+    block("一句话听懂", "plain", t.plain) +
+    (m ? block("结合你的专业 · " + esc(major.name), "major", m) : "") +
+    '<div class="divider"></div>' + block("准确地说", "precise", t.precise) +
+    '<button class="follow" id="followBtn">还有疑问？追问「' + esc(t.term) + '」</button>');
+  $("followBtn").onclick = () => {
+    const name = t.term;
+    closeSheet();
+    $("askInput").value = "关于「" + name + "」，";
+    $("askGo").classList.add("ready");
+    $("askInput").focus();
+  };
+}
+function openCard(t) {
+  if (openTerm === t) { closeSheet(); return; }
+  openTerm = t; sheetMode = "term";
+  addOpen(t.term);
+  renderTermSheet(); renderSubtitle(); renderChips();
+}
+
+/* ---------- 提问框和最近搜索 ---------- */
+function getHistory() { return load(HISTORY_KEY, []); }
+function renderHistory() {
+  const h = getHistory(), box = $("history");
+  if (!h.length || $("askInput").value.trim() || document.activeElement !== $("askInput")) { box.classList.add("hidden"); return; }
+  box.innerHTML = '<div class="history-head"><span>最近搜索</span><button type="button" id="clearHist">清除全部</button></div>' +
+    h.map((q, i) => '<div class="h-item"><span class="muted">🕘</span><button type="button" class="q" data-h="' + i + '">' + esc(q) +
+      '</button><button type="button" class="x" data-del="' + i + '" aria-label="删除">×</button></div>').join("");
+  box.classList.remove("hidden");
+}
+function ask(text) {
+  text = text.trim();
+  if (!text) return;
+  const h = getHistory().filter(q => q !== text);
+  h.unshift(text); save(HISTORY_KEY, h.slice(0, 8));
+  const related = termPositions.filter(t => text.includes(t.term) || text.toLowerCase().includes(t.term_en.toLowerCase()));
+  addQuestion(text, related.map(t => t.term));
+  $("askInput").value = ""; $("askInput").blur(); renderHistory(); $("askGo").classList.remove("ready");
+  lastQuestion = { text, related }; sheetMode = "question"; openTerm = null;
+  openSheet('<div class="sheet-head"><h2 class="q">' + esc(text) + '</h2><button class="close" id="closeSheet" aria-label="关闭">×</button></div>' +
+    '<p class="sent">✓ 已匿名同步给讲解者，讲完后可能会统一解答</p><div class="divider"></div>' +
+    '<span class="tag ai">Lumi 的回答</span><div class="placeholder">接入后端后，这里会显示 AI 结合讲解内容和你的专业给出的回答。</div>' +
+    (related.length ? '<span class="tag plain">相关词条</span><div class="chips" style="margin-top:4px">' +
+      related.map(t => '<button class="chip" data-idx="' + termPositions.indexOf(t) + '">' + esc(t.term) + "</button>").join("") + "</div>" : ""));
+  renderSubtitle(); renderChips();
+}
+$("askForm").onsubmit = e => { e.preventDefault(); ask($("askInput").value); };
+$("askInput").addEventListener("focus", renderHistory);
+$("askInput").addEventListener("input", () => { renderHistory(); $("askGo").classList.toggle("ready", !!$("askInput").value.trim()); });
+$("askInput").addEventListener("blur", () => setTimeout(renderHistory, 150));
+$("history").addEventListener("mousedown", e => e.preventDefault());   // 点记录时不让输入框失焦
+$("history").addEventListener("click", e => {
+  const h = getHistory();
+  if (e.target.id === "clearHist") { save(HISTORY_KEY, []); renderHistory(); return; }
+  const del = e.target.closest("[data-del]");
+  if (del) { h.splice(+del.dataset.del, 1); save(HISTORY_KEY, h); renderHistory(); return; }
+  const q = e.target.closest("[data-h]");
+  if (q) ask(h[+q.dataset.h]);
+});
+
+/* ---------- 播放控制 ---------- */
+function step() {
+  const before = appeared().length;
+  shown++;
+  const now = appeared();
+  if (now.length > before) {
+    const t = now[now.length - 1];
+    newTerms.add(t);
+    if (navigator.vibrate) navigator.vibrate(30);
+    setTimeout(() => { newTerms.delete(t); renderSubtitle(); }, 2500);
+    renderChips();
+  }
+  if (shown >= DATA.speech.length) pause();
+  renderSubtitle();
+}
+function play() {
+  if (shown >= DATA.speech.length) restart();
+  timer = setInterval(step, 1000 / CHARS_PER_SECOND);
+  $("playBtn").textContent = "⏸ 暂停";
+}
+function pause() {
+  clearInterval(timer); timer = null;
+  $("playBtn").textContent = shown === 0 ? "▶ 开始" : shown >= DATA.speech.length ? "▶ 再播" : "▶ 继续";
+  renderSubtitle();
+}
+function restart() { pause(); shown = 0; newTerms.clear(); closeSheet(); pause(); }
+function setMajor(m) { major = m; $("majorName").textContent = m.name; if (sheetMode === "term" && openTerm) renderTermSheet(); }
+
+/* ---------- 选专业：可搜索；搜不到就直接用用户自己写的专业 ---------- */
+function openPicker(fromMain) {
+  pickFromMain = fromMain;
+  $("majorInput").value = "";
+  show("pagePick"); renderMajors();
+}
+function renderMajors() {
+  const q = $("majorInput").value.trim().toLowerCase();
+  const box = $("majorList");
+  if (!q) {
+    box.innerHTML = MAJORS.map((g, gi) => '<div class="m-group">' + esc(g.group) + '</div><div class="m-chips">' +
+      g.list.map((m, mi) => '<button class="m-chip' + (m.key === major.key ? " on" : "") + '" data-m="' + gi + "," + mi + '">' +
+        esc(m.name) + "</button>").join("") + "</div>").join("");
+    return;
+  }
+  const hits = ALL_MAJORS.filter(m => (m.name + " " + m.en + " " + m.aliases).toLowerCase().includes(q));
+  const raw = $("majorInput").value.trim();
+  const exact = hits.some(m => m.name.toLowerCase() === q);
+  box.innerHTML = hits.map(m => '<button class="m-row" data-key="' + m.key + '"><span>' + esc(m.name) + "<small>" + esc(m.en) +
+      '</small></span><span class="grp">' + esc(m.group) + "</span></button>").join("") +
+    (exact ? "" : '<button class="m-custom" id="useCustom">就用「<b>' + esc(raw) + '</b>」<span>' +
+      (hits.length ? "列表里没有完全一样的？" : "列表里还没有这个专业，") +
+      "Lumi 会按你写的原话来理解，不会硬套到别的专业上。</span></button>");
+}
+$("majorInput").addEventListener("input", renderMajors);
+$("majorList").addEventListener("click", e => {
+  const chip = e.target.closest("[data-m]"), row = e.target.closest("[data-key]");
+  let m = null;
+  if (chip) { const [gi, mi] = chip.dataset.m.split(",").map(Number); m = MAJORS[gi].list[mi]; }
+  else if (row) m = ALL_MAJORS.find(x => x.key === row.dataset.key);
+  else if (e.target.closest("#useCustom")) {
+    const name = $("majorInput").value.trim();
+    m = { key: "custom:" + name, name, en: name, aliases: "", group: "自定义" };
+  }
+  if (!m) return;
+  setMajor(m); show("pageMain");
+  if (!pickFromMain) restart();
+});
+$("majorInput").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const first = $("majorList").querySelector("[data-key], #useCustom");
+  if (first) first.click();
+});
+$("pickBack").onclick = () => show(pickFromMain ? "pageMain" : "pageRole");
+
+document.addEventListener("click", e => {
+  const b = e.target.closest(".term, .chip");
+  if (b) openCard(termPositions[+b.dataset.idx]);
+});
+$("backdrop").onclick = closeSheet;
+$("switchBtn").onclick = () => openPicker(true);
+$("playBtn").onclick = () => timer ? pause() : play();
+$("restartBtn").onclick = restart;
+
+/* ---------- 讲解者面板 ---------- */
+const BINS = 24;
+let selBin = null, showDone = false;
+const sec = pos => Math.round(pos / CHARS_PER_SECOND);
+const clock = t => Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "刚刚" : m < 60 ? m + " 分钟前" : Math.round(m / 60) + " 小时前";
+}
+function renderSpeaker() {
+  const s = getStore(), L = DATA.speech.length;
+  const totalQ = s.questions.reduce((a, q) => a + q.n, 0);
+  const opens = {};
+  s.events.forEach(e => { if (e.kind === "open") opens[e.term] = (opens[e.term] || 0) + 1; });
+  const top = Object.entries(opens).sort((a, b) => b[1] - a[1])[0];
+  $("summary").innerHTML = "<b>" + totalQ + "</b> 个问题" + (top ? ' · 最多人卡在 <span class="hot">「' + esc(top[0]) + "」</span>" : "") +
+    (s.sample ? ' <span style="font-size:12px;color:#5f6c7d">（示例数据）</span>' : "");
+
+  // 困惑时间线：把讲稿分成 24 段，统计每段里的点开和提问
+  const heat = Array(BINS).fill(0);
+  s.events.forEach(e => { heat[Math.min(BINS - 1, Math.floor(Math.max(0, e.pos - 1) / L * BINS))]++; });
+  const max = Math.max(1, ...heat);
+  if (selBin === null) selBin = heat.indexOf(Math.max(...heat));
+  $("tl").innerHTML = heat.map((h, i) => '<button data-bin="' + i + '" class="' + (i === selBin ? "sel" : "") +
+    '" style="height:' + Math.max(4, Math.round(h / max * 100)) + "%;opacity:" + (h ? 0.35 + 0.65 * h / max : 0.12) +
+    '" aria-label="第 ' + clock(sec(i * L / BINS)) + "，" + h + ' 次"></button>').join("");
+  $("axis").innerHTML = '<span style="left:0">0:00</span><span style="right:0">' + clock(sec(L)) + "</span>" +
+    termPositions.map(t => '<i class="dot" style="left:' + ((t.start + t.term.length) / L * 100).toFixed(1) + '%" title="' + esc(t.term) + '"></i>').join("");
+  // 选中那一段讲了什么
+  const from = Math.floor(selBin * L / BINS), to = Math.ceil((selBin + 1) * L / BINS);
+  const a = Math.max(0, from - 12), b = Math.min(L, to + 12);
+  let txt = esc(DATA.speech.slice(a, b));
+  termPositions.forEach(t => { txt = txt.split(esc(t.term)).join("<mark>" + esc(t.term) + "</mark>"); });
+  $("moment").innerHTML = '<span class="when">' + clock(sec(from)) + " – " + clock(sec(to)) + " · " + heat[selBin] +
+    " 次点开或提问</span>" + (a > 0 ? "…" : "") + txt + (b < L ? "…" : "");
+
+  // 问题：未回答的按人数排前面；已回答的收起来
+  const qs = s.questions.map((q, i) => ({ ...q, i }));
+  const open = qs.filter(q => !q.done).sort((a, b) => (b.n - a.n) || (b.t - a.t));
+  const done = qs.filter(q => q.done);
+  const row = q => '<div class="q' + (q.done ? " done" : "") + '"><div class="q-body"><p class="q-text">' + esc(q.text) + '</p><div class="q-meta">' +
+    (q.n > 1 ? '<span class="n">' + q.n + " 人想问</span> · " : "") + (q.terms.length ? esc(q.terms.join("、")) + " · " : "") +
+    "讲到 " + clock(sec(q.pos || 0)) + " 时 · " + ago(q.t) + '</div></div><button class="check" data-done="' + q.i +
+    '" aria-label="' + (q.done ? "撤销已回答" : "标记已回答") + '">✓</button></div>';
+  $("qs").innerHTML = (open.length ? open.map(row).join("") : '<div class="empty">' + (done.length ? "问题都回答完了 🎉" : "还没有听众提问") + "</div>") +
+    (done.length ? '<button class="fold" id="foldBtn">' + (showDone ? "收起" : "已回答 " + done.length + " 个") + "</button>" +
+      (showDone ? done.map(row).join("") : "") : "");
+}
+$("tl").addEventListener("click", e => { const b = e.target.closest("[data-bin]"); if (b) { selBin = +b.dataset.bin; renderSpeaker(); } });
+$("qs").addEventListener("click", e => {
+  if (e.target.id === "foldBtn") { showDone = !showDone; renderSpeaker(); return; }
+  const b = e.target.closest("[data-done]");
+  if (!b) return;
+  const s = getStore(), q = s.questions[+b.dataset.done];
+  q.done = !q.done; save(STORE_KEY, s); renderSpeaker();
+});
+$("resetBtn").onclick = () => {
+  const b = $("resetBtn");
+  if (b.dataset.sure) {
+    save(STORE_KEY, { events: [], questions: [] }); delete b.dataset.sure; b.textContent = "清空所有数据"; selBin = null; renderSpeaker();
+  } else { b.dataset.sure = 1; b.textContent = "再点一次确认清空"; }
+};
+window.addEventListener("storage", () => { if (!$("pageSpeaker").classList.contains("hidden")) renderSpeaker(); });
+setInterval(() => { if (!$("pageSpeaker").classList.contains("hidden")) renderSpeaker(); }, 5000);
+
+renderSubtitle();
+}
+</script>
+</body>
+</html>

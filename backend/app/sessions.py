@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 
+from backend.app.live import LiveRoom
 from backend.app.session_ai import MAJORS, SessionAI
 from backend.app.streaming import DevelopmentASR, StreamingASR, SAVED_SENTENCES
 
@@ -33,6 +34,7 @@ class CreateSession(BaseModel):
     language: str = Field(default="auto", pattern=r"^(auto|zh|en)$")
     topic: str = Field(default="", max_length=500)
     development: bool = False
+    live: bool = False
 
 
 class JoinSession(BaseModel):
@@ -119,6 +121,7 @@ class Session:
     saved_task: Optional[asyncio.Task] = None
     stream: Any = None
     audio_owner: Optional[Peer] = None
+    room: Optional[LiveRoom] = None
 
     def public(self) -> Dict:
         return {
@@ -157,6 +160,8 @@ class Session:
         for profile in self.profiles.values():
             for job in profile.jobs.values():
                 job.cancel()
+        if self.room:
+            self.room.close()
         if self.extraction:
             self.extraction.cancel()
         if self.saved_task and self.saved_task is not asyncio.current_task():
@@ -174,6 +179,8 @@ class Session:
         self.status = "ended"
         self.cancel_jobs()
         await self.stop_audio()
+        if self.room:
+            self.room.clear()
         self.transcript.clear()
         self.partial = ""
         self.selected = None
@@ -245,11 +252,14 @@ class SessionManager:
                     interface = line.split(":")[0]
                 if sys.platform != "win32" and not re.match(r"^(en\d+|eth\d+|wlan\d+|wlp|enp)", interface):
                     continue
+                if "vEthernet" in interface:  # WSL/Hyper-V: phones cannot reach it.
+                    continue
                 match = re.search(r"(?:\binet\s+|IPv4[^:]*:\s*)(\d+\.\d+\.\d+\.\d+)", line)
                 if match:
                     ip = ipaddress.IPv4Address(match.group(1))
                     if ip.is_private and not ip.is_loopback and not ip.is_link_local:
-                        addresses.append(str(ip))
+                        wireless = re.search(r"WLAN|Wi-?Fi|Wireless|无线", interface, re.I)
+                        addresses.insert(0 if wireless else len(addresses), str(ip))
             if addresses:
                 return {"lan_ip": addresses[0]}
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -271,6 +281,8 @@ class SessionManager:
             code = f"{secrets.randbelow(900000) + 100000}"
         session = Session(code, secrets.token_urlsafe(32), request.title, request.language, request.topic,
                           request.development or self.settings.demo_mode or not self.settings.qwen_configured)
+        if request.live:
+            session.room = LiveRoom(session, self)
         self.sessions[code] = session
         return {**session.public(), "presenter_token": session.presenter_token}
 
@@ -318,6 +330,8 @@ class SessionManager:
             session.peers.add(peer)
             writer = asyncio.create_task(peer.writer())
             peer.emit({"type": "session_joined", "state": session.public(), "authorized": peer.authorized})
+            if session.room:
+                peer.emit(session.room.snapshot(peer.listener))
             if listener and peer.listener:
                 peer.emit({"type": "private_state", **session.private_state(listener)})
                 if session.selected and not listener.card:
@@ -354,6 +368,8 @@ class SessionManager:
                     await session.stop_audio()
                     if session.status != "ended":
                         session.status = "paused"
+                if session.room and session.status != "ended":
+                    await session.room.left(peer)
                 session.broadcast("listener_left" if peer.listener else "session_state")
             if writer:
                 writer.cancel()
@@ -443,6 +459,10 @@ class SessionManager:
     async def transcript(self, session, text, final):
         if session.status == "ended":
             return
+        if session.room:
+            if not session.development:  # Development audio is a fixed sample, not speech.
+                session.room.heard(text, final)
+            return
         text = str(text)[:2000]
         if final:
             session.partial = ""
@@ -524,6 +544,9 @@ class SessionManager:
             peer.emit({"type": "pong"})
             return
         if session.status == "ended":
+            return
+        if session.room and kind.startswith("live_"):
+            await session.room.handle(peer, kind, payload)
             return
         if peer.listener:
             profile = session.profiles.get(peer.listener)
