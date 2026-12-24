@@ -89,7 +89,7 @@ def test_plain_language_terms_and_later_corrections(monkeypatch):
             # Two quick sentences become one passage.
             send(speaker, "live_text", {"text": "量子比特一定更快。", "final": True})
             send(speaker, "live_text", {"text": "真的。", "final": True})
-            ready = until(speaker, "live_segment", lambda e: e["segment"]["state"] == "ready")["segment"]
+            ready = until(speaker, "live_segment", lambda e: e["segment"]["plain"] and e["segment"]["terms"])["segment"]
             assert ready["text"] == "量子比特一定更快。真的。" and ready["plain"] == "这种方法更快。"
             assert [term["name"] for term in ready["terms"]] == ["量子比特"] and ready["unsure"]
             send(speaker, "live_text", {"text": "我推翻刚才的话，量子比特只在某些问题上更快。", "final": True})
@@ -109,7 +109,7 @@ def test_failed_ai_is_reported_and_never_filled_in(monkeypatch):
             send(speaker, "live_start")
             send(speaker, "live_text", {"text": "一句话。", "final": True})
             failed = until(speaker, "live_segment", lambda e: e["segment"]["state"] == "failed")["segment"]
-            assert failed["plain"] == "" and failed["text"] == "一句话。" and len(asked) == 2
+            assert failed["plain"] == "" and failed["text"] == "一句话。" and len(asked) >= 2
 
 
 def test_long_talk_keeps_every_passage(monkeypatch):
@@ -186,11 +186,11 @@ def test_explanation_for_a_major(monkeypatch):
             hello(a, "listener", join(client, code))
             send(speaker, "live_start")
             send(speaker, "live_text", {"text": "量子比特。", "final": True})
-            until(a, "live_segment", lambda e: e["segment"]["state"] == "ready")
+            until(a, "live_segment", lambda e: e["segment"]["terms"])
             for _ in range(2):
                 send(a, "live_major", {"term": "量子比特", "major": "math"})
                 assert receive(a, "live_major")["text"] == "像二维向量。"
-            assert len(asked) == 2  # The second request reuses the first answer.
+            assert sum("major" in data for data in asked) == 1  # The second request reuses the first answer.
 
 
 def test_ordinary_sessions_have_no_live_room():

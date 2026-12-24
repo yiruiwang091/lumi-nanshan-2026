@@ -50,6 +50,7 @@ let socket: WebSocket | null = null;
 let engine: Recognition | null = null;
 let stream: MediaStream | null = null;
 let context: AudioContext | null = null;
+let waiting: ArrayBuffer[] | null = null; // 还没连好时先存着，开头几个字才不会丢
 const watchers = new Set<() => void>();
 const watch = (f: () => void) => {
   watchers.add(f);
@@ -75,6 +76,7 @@ function release() {
   stream = null;
   if (context && context.state !== "closed") void context.close();
   context = null;
+  waiting = null;
   oldSocket?.close();
   starting = false;
   set({ here: false });
@@ -134,15 +136,19 @@ function dictate(ws: WebSocket) {
 }
 
 /* ---------- 填了密钥：声音发给后端 ---------- */
-async function capture(ws: WebSocket, source: MediaStream) {
+async function capture(source: MediaStream) {
+  waiting = [];
   const audio = new AudioContext();
   context = audio;
   await audio.resume();
   const processor = audio.createScriptProcessor(4096, 1, 1);
   processor.onaudioprocess = (e) => {
     // 网络太慢时丢掉一小段，避免越积越多、越来越晚。
-    if (socket === ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 640000)
-      ws.send(encodePCM(e.inputBuffer.getChannelData(0), audio.sampleRate));
+    const sound = encodePCM(e.inputBuffer.getChannelData(0), audio.sampleRate);
+    if (waiting) {
+      if (waiting.length < 200) waiting.push(sound);
+    } else if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 640000)
+      socket.send(sound);
   };
   audio.createMediaStreamSource(source).connect(processor);
   const mute = audio.createGain();
@@ -171,6 +177,7 @@ export async function startMic(role: "presenter" | "listener") {
       // 等待授权时，人可能已经离开了。
       if (!starting) return granted.getTracks().forEach((t) => t.stop());
       stream = granted;
+      await capture(granted);
     }
   } catch (e) {
     release();
@@ -201,7 +208,8 @@ export async function startMic(role: "presenter" | "listener") {
       }
     } else if (msg.type === "audio_ready" && stream) {
       post(ws, "live_start");
-      capture(ws, stream).catch(() => fail("麦克风没有启动成功，请再试一次。"));
+      waiting?.forEach((sound) => ws.send(sound));
+      waiting = null;
     } else if (msg.type === "live_run") {
       if (msg.running) {
         starting = false;
