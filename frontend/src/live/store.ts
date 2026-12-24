@@ -11,7 +11,7 @@ import {
   glossary,
   type Glossary,
 } from "./content";
-import { getRoom, leaveRoom, send, useRoom, type Room } from "./room";
+import { getRoom, leaveRoom, myMajor, send, useRoom, type Room } from "./room";
 import { endRoom } from "./mic";
 
 export type Question = {
@@ -116,6 +116,9 @@ export type LiveSegment = {
   state: "typing" | "working" | "ready" | "failed" | "off";
   corrected?: boolean;
   unsure?: string | null;
+  major?: string;
+  rewriting?: boolean;
+  link?: string;
   at: number;
   shown: string;
   typing: boolean;
@@ -207,6 +210,9 @@ function roomLive(room: Room, terms: Glossary): Live & { running: boolean } {
       state: x.state === "speaking" ? "typing" : x.state,
       corrected: x.corrected,
       unsure: x.unsure,
+      major: x.major,
+      rewriting: x.rewriting,
+      link: x.link,
       at: x.at,
       shown: x.text,
       typing: x.state === "speaking",
@@ -245,7 +251,13 @@ export function useLive(): Live {
   const ai = room?.ai;
   // 解释过的词，后面再出现也会发光。没有接上 AI 时，只认识提前准备的词。
   const terms = useMemo(
-    () => (ai && segments ? glossary(segments.flatMap((x) => x.terms)) : SAMPLE_GLOSSARY),
+    () => {
+      if (!ai || !segments) return SAMPLE_GLOSSARY;
+      // 同一个词有好几个专业的解释时，用我的专业那一条。
+      const all = segments.flatMap((x) => x.terms);
+      const own = all.filter((t) => t.major === myMajor());
+      return glossary([...all, ...own]);
+    },
     [segments, ai],
   );
   const live = room ? roomLive(room, terms) : sampleLive(s);
@@ -365,13 +377,14 @@ export const actions = {
       return { reactions: { ...s.reactions, [key]: next } };
     });
   },
-  tapTerm: (seg: string, term: string, major: string) => {
-    const room = getRoom();
-    if (room) {
-      if (room.ai && major !== "general" && !room.byMajor[term + ":" + major])
-        send("live_major", { term, major });
-      return;
-    }
+  setMajor: (major: string) => {
+    localStorage.setItem("lumi.live.major", major);
+    if (getRoom()?.ai) send("live_major", { major });
+  },
+  // 把较早的一段也换成我的专业。
+  rewrite: (seg: string) => send("live_open", { seg }),
+  tapTerm: (seg: string, term: string) => {
+    if (getRoom()) return;
     const key = seg + ":" + term;
     const old = shared().taps[key] ?? [];
     if (!old.includes(ME))

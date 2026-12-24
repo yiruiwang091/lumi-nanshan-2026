@@ -31,6 +31,7 @@ import { enterRoom, joinRoom } from "./room";
 import "./live.css";
 
 type Mode = "ask" | "note";
+const majorName = (id: string) => MAJORS.find((m) => m.id === id)?.zh ?? id;
 type Open = { seg: string; term: string } | null;
 
 function Original({
@@ -144,7 +145,7 @@ export function LiveListener() {
   const term = open ? live.terms.byName.get(open.term) : undefined;
 
   const byMajor =
-    term && (term.byMajor?.[major] ?? live.room?.byMajor[term.name + ":" + major]);
+    term && (term.byMajor?.[major] ?? (term.major === major ? term.note : ""));
 
   // 扫码进来时网址里带着场次号；进场后去掉，刷新时靠凭证回到同一场。
   useEffect(() => {
@@ -286,8 +287,7 @@ export function LiveListener() {
             value={major}
             onChange={(e) => {
               setMajor(e.target.value);
-              if (open) actions.tapTerm(open.seg, open.term, e.target.value);
-              localStorage.setItem("lumi.live.major", e.target.value);
+              actions.setMajor(e.target.value);
             }}
           >
             {MAJORS.map((m) => (
@@ -348,13 +348,16 @@ export function LiveListener() {
                   open={open}
                   onTerm={(name) => {
                     setOpen({ seg: seg.id, term: name });
-                    actions.tapTerm(seg.id, name, major);
+                    actions.tapTerm(seg.id, name);
                   }}
                 />
                 {/* 没有实际内容的话（比如“我们看下一页”），AI 返回空，就不显示。 */}
                 {live.ai && !(seg.state === "ready" && !seg.plain) && (
                   <div className="lv-box">
-                    <h3 className="lv-tag plain">大白话</h3>
+                    <h3 className="lv-tag plain">
+                      大白话
+                      {seg.state === "ready" && seg.major && " · " + majorName(seg.major)}
+                    </h3>
                     <p
                       className={
                         "lv-plain" + (seg.state === "ready" ? "" : " pending")
@@ -368,6 +371,23 @@ export function LiveListener() {
                             ? "AI 这次没有成功，请先看上面的原话。"
                             : "正在变成大白话…"}
                     </p>
+                    {seg.state === "ready" && seg.link && seg.major === major && (
+                      <p className="lv-bymajor">
+                        <b>结合你的专业</b>
+                        {seg.link}
+                      </p>
+                    )}
+                    {seg.state === "ready" && seg.major && seg.major !== major && (
+                      <p className="lv-corrected">
+                        {seg.rewriting ? (
+                          "正在换成你的专业…"
+                        ) : (
+                          <button className="lv-quiet" onClick={() => actions.rewrite(seg.id)}>
+                            换成我的专业
+                          </button>
+                        )}
+                      </p>
+                    )}
                     {seg.state === "ready" && seg.corrected && (
                       <p className="lv-corrected">
                         演讲者中途改口，这里只写最后的意思

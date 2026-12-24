@@ -13,6 +13,9 @@ export type RoomSegment = {
   corrected: boolean;
   unsure: string | null;
   terms: Term[];
+  major: string; // 现在显示的是哪个专业的版本
+  rewriting: boolean; // 正在换成我的专业
+  link: string; // 和我的专业的联系
 };
 export type RoomQuestion = {
   id: string;
@@ -42,7 +45,6 @@ export type Room = {
   segments: RoomSegment[];
   questions: RoomQuestion[];
   reactions: Record<string, Reactions>;
-  byMajor: Record<string, string>;
 };
 export type Message = { type: string; [key: string]: unknown };
 
@@ -54,6 +56,8 @@ let socket: WebSocket | null = null;
 let role: Role | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let attempts = 0;
+let told = false; // 这次连接有没有告诉后端我的专业
+export const myMajor = () => localStorage.getItem("lumi.live.major") ?? "general";
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((l) => l());
 export const subscribeRoom = (l: () => void) => {
@@ -132,6 +136,11 @@ function receive(msg: Message) {
         questions: msg.questions as RoomQuestion[],
         reactions: msg.reactions as Room["reactions"],
       });
+      // 专业可能在别的标签页或断线时改过，每次连上都说一遍。
+      if (role === "listener" && !told) {
+        told = true;
+        post(socket, "live_major", { major: myMajor() });
+      }
       break;
     case "live_run":
       change(run());
@@ -148,11 +157,6 @@ function receive(msg: Message) {
     case "live_reactions":
       change({
         reactions: { ...room.reactions, [msg.seg as string]: msg.reactions as Reactions },
-      });
-      break;
-    case "live_major":
-      change({
-        byMajor: { ...room.byMajor, [msg.term + ":" + msg.major]: msg.text as string },
       });
       break;
     case "session_ended":
@@ -175,6 +179,7 @@ function hangUp() {
 function connect(code: string, as: Role, token: string) {
   hangUp();
   role = as;
+  told = false;
   const keys = readKeys();
   const fresh: Room = {
     code,
@@ -190,7 +195,6 @@ function connect(code: string, as: Role, token: string) {
     segments: [],
     questions: [],
     reactions: {},
-    byMajor: {},
   };
   room = room?.code === code ? { ...room, link: "connecting" } : fresh;
   tell();
@@ -234,7 +238,7 @@ async function asListener(code: string) {
   const keys = readKeys();
   let token = keys?.code === code ? keys.listener : undefined;
   if (!token) {
-    const major = localStorage.getItem("lumi.live.major") ?? "general";
+    const major = myMajor();
     token = (
       await api<{ listener_token: string }>("/sessions/" + code + "/join", { major })
     ).listener_token;

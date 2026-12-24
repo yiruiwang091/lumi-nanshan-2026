@@ -5,6 +5,8 @@ export type Term = {
   plain: string;
   precise: string;
   byMajor?: Record<string, string>;
+  major?: string; // 现场讲解：这条解释是写给哪个专业的
+  note?: string; // 现场讲解：和这个专业的联系，没有贴切的就是空的
 };
 export type Segment = {
   id: string;

@@ -14,8 +14,8 @@ def open_room(client, **extra):
     return session["id"], session["presenter_token"], f"/ws/{session['id']}"
 
 
-def join(client, code):
-    return client.post(f"/api/v1/sessions/{code}/join", json={"major": "general"}).json()["listener_token"]
+def join(client, code, major="general"):
+    return client.post(f"/api/v1/sessions/{code}/join", json={"major": major}).json()["listener_token"]
 
 
 def until(socket, kind, check):
@@ -32,6 +32,7 @@ def fake_ai(monkeypatch, replies):
 
     async def post(self, endpoint, payload):
         data = json.loads(payload["messages"][1]["content"])
+        data["system"] = payload["messages"][0]["content"]
         asked.append(data)
         reply = replies(data)
         if isinstance(reply, Exception):
@@ -96,7 +97,7 @@ def test_plain_language_terms_and_later_corrections(monkeypatch):
             fixed = until(speaker, "live_segment",
                           lambda e: e["segment"]["id"] == ready["id"] and e["segment"]["corrected"])["segment"]
             assert fixed["plain"] == "在某些问题上更快。" and fixed["text"] == ready["text"]
-            assert asked[-1]["known_terms"] == ["量子比特"] and asked[-1]["topic"] == "量子计算"
+            assert next(d for d in reversed(asked) if "known_terms" in d)["known_terms"] == ["量子比特"] and asked[-1]["topic"] == "量子计算"
             assert len(room.segments) == 2
 
 
@@ -172,25 +173,91 @@ def test_questions_votes_and_reactions_sync():
             assert not client.app.state.sessions.sessions[code].room.segments
 
 
-def test_explanation_for_a_major(monkeypatch):
-    def replies(data):
-        if "major" in data:
-            return {"concept_zh": "量子比特", "concept_en": "Qubit", "explanation_zh": "像二维向量。", "explanation_en": "A vector."}
-        return {"plain": "好。", "terms": [{"name": "量子比特", "en": "Qubit", "plain": "最小单位", "precise": "两态系统"}]}
+def by_major(data):
+    """Reply differently for each kind of request and each major."""
+    major = next((name for name in ("数学", "传媒") if "专业是" + name in data["system"]), "通识")
+    if "notes" in data:
+        return {"notes": [{"id": n["id"], "keep": "贴切" in n["note"]} for n in data["notes"]]}
+    if "known_terms" in data:
+        return {"terms": [] if data["known_terms"] else [
+            {"name": "量子比特", "en": "Qubit", "plain": major + "解释", "precise": "两态系统", "note": "硬套的联系"}]}
+    if "later_correction" not in data:
+        return {"note": "贴切的联系"}
+    return {"plain": major + "版" + data["later_correction"]}
 
-    asked = fake_ai(monkeypatch, replies)
+
+def test_each_major_gets_its_own_version(monkeypatch):
+    asked = fake_ai(monkeypatch, by_major)
+    with TestClient(create_app(Settings(api_key="test"))) as client:
+        code, token, url = open_room(client)
+        with client.websocket_connect(url) as speaker, client.websocket_connect(url) as a, \
+                client.websocket_connect(url) as b, client.websocket_connect(url) as c:
+            hello(speaker, "presenter", token)
+            hello(a, "listener", join(client, code, "math"))
+            hello(b, "listener", join(client, code, "math"))
+            hello(c, "listener", join(client, code, "media"))
+            receive(c, "live_snapshot")
+            send(speaker, "live_start")
+            for i in range(5):
+                send(speaker, "live_text", {"text": f"量子比特{i}。", "final": True})
+                math = until(a, "live_segment", lambda e: e["segment"]["plain"] and e["segment"]["link"]
+                             and e["segment"]["text"].endswith(f"{i}。"))["segment"]
+                media = until(c, "live_segment", lambda e: e["segment"]["plain"] and e["segment"]["link"]
+                              and e["segment"]["text"].endswith(f"{i}。"))["segment"]
+                assert math["plain"] == "数学版" and media["plain"] == "传媒版"
+                if i == 0:  # A comparison that fails the check is never shown.
+                    assert math["terms"][0]["plain"] == "数学解释" and math["terms"][0]["note"] == ""
+            # Two people with the same major share one version; nobody asked for the general one.
+            assert len([d for d in asked if "later_correction" in d]) == 10
+            # Changing major rewrites the last three passages; older ones stay readable.
+            send(b, "live_major", {"major": "general"})
+            shown = until(b, "live_segment", lambda e: e["segment"]["text"] == "量子比特4。" and
+                          e["segment"]["plain"] == "通识版")["segment"]
+            assert shown["major"] == "general" and shown["link"] == ""
+            room = client.app.state.sessions.sessions[code].room
+            assert ["general" in s.versions for s in room.segments] == [False, False, True, True, True]
+            assert room.segments[0].view("general")["plain"] in ("数学版", "传媒版")
+            send(b, "live_open", {"seg": room.segments[0].id})
+            until(b, "live_segment", lambda e: e["segment"]["text"] == "量子比特0。" and e["segment"]["plain"] == "通识版")
+            send(b, "live_major", {"major": "nonsense"})
+            assert receive(b, "error")
+
+
+def test_a_later_major_keeps_the_correction(monkeypatch):
+    def replies(data):
+        if "推翻" in data["text"] and "later_correction" in data:
+            return {"plain": "新的。", "revisions": [{"segment_id": data["previous"][-1]["segment_id"], "plain": "更正后。"}]}
+        return by_major(data)
+
+    fake_ai(monkeypatch, replies)
+    monkeypatch.setattr(live, "RECENT", 0)
     with TestClient(create_app(Settings(api_key="test"))) as client:
         code, token, url = open_room(client)
         with client.websocket_connect(url) as speaker, client.websocket_connect(url) as a:
             hello(speaker, "presenter", token)
-            hello(a, "listener", join(client, code))
+            hello(a, "listener", join(client, code, "math"))
             send(speaker, "live_start")
-            send(speaker, "live_text", {"text": "量子比特。", "final": True})
-            until(a, "live_segment", lambda e: e["segment"]["terms"])
-            for _ in range(2):
-                send(a, "live_major", {"term": "量子比特", "major": "math"})
-                assert receive(a, "live_major")["text"] == "像二维向量。"
-            assert sum("major" in data for data in asked) == 1  # The second request reuses the first answer.
+            send(speaker, "live_text", {"text": "说错的话。", "final": True})
+            first = until(a, "live_segment", lambda e: e["segment"]["plain"])["segment"]["id"]
+            send(speaker, "live_text", {"text": "我推翻它。", "final": True})
+            until(a, "live_segment", lambda e: e["segment"]["id"] == first and e["segment"]["corrected"])
+            room = client.app.state.sessions.sessions[code].room
+            room.session.profiles[next(iter(room.session.profiles))].major = "media"
+            send(a, "live_open", {"seg": first})
+            fixed = until(a, "live_segment", lambda e: e["segment"]["major"] == "media")["segment"]
+            assert fixed["plain"] == "传媒版更正后。" and fixed["corrected"]
+
+
+def test_a_forgotten_microphone_stops(monkeypatch):
+    monkeypatch.setattr(live, "QUIET_SECONDS", 0.05)
+    with TestClient(create_app(Settings())) as client:
+        _, token, url = open_room(client)
+        with client.websocket_connect(url) as speaker:
+            hello(speaker, "presenter", token)
+            send(speaker, "live_start")
+            assert receive(speaker, "live_run")["running"]
+            assert "自动暂停" in receive(speaker, "error")["message"]
+            assert not receive(speaker, "live_run")["running"]
 
 
 def test_ordinary_sessions_have_no_live_room():
