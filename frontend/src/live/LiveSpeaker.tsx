@@ -1,13 +1,17 @@
-import { useRef, useState } from "react";
-import { ArrowLeft, Check, Heart, Mic, Pause, Play, RotateCcw, ThumbsUp } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
-  PARTS,
-  SAMPLE_LIKES,
-  SAMPLE_TAPS,
-  TITLE,
-  splitTerms,
-  termByName,
-} from "./content";
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Mic,
+  Pause,
+  Play,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
+import { PARTS, TITLE } from "./content";
 import {
   ME,
   actions,
@@ -16,14 +20,20 @@ import {
   useLive,
   type RankedQuestion,
 } from "./store";
-import { MicNote, Start, useHome } from "./Start";
+import { MicNote, Start, useLeave } from "./Start";
 import { startMic, stopMic } from "./mic";
+import { bestPassage, findHits, keywords, relates, splitBy } from "./search";
 import "./live.css";
 
 export function LiveSpeaker() {
   const live = useLive();
-  const { showStart, leave, enter } = useHome(live);
-  const [focus, setFocus] = useState<RankedQuestion | null>(null);
+  const leave = useLeave(live);
+  const [focus, setFocus] = useState<{
+    q: RankedQuestion;
+    seg: string;
+    words: string[];
+    note?: string;
+  } | null>(null);
   const [peek, setPeek] = useState(false);
   const [tab, setTab] = useState<"questions" | "transcript">("transcript");
   const rows = useRef<Record<string, HTMLElement | null>>({});
@@ -31,17 +41,92 @@ export function LiveSpeaker() {
   const isMic = live.mode === "mic";
   const items = rankQuestions(live);
   const waiting = items.filter((q) => !q.done);
-  const answered = items.filter((q) => q.done);
   const resting = live.phase !== "speaking";
+  // 两种状态：正在讲时只留稿子；停下来答疑时才有问题和搜索。
   const showList = resting || peek;
 
-  function locate(q: RankedQuestion) {
-    setFocus(q);
+  const [draft, setDraft] = useState(""); // 输入框里的字
+  const [typed, setTyped] = useState(""); // 真正拿来搜的字（拼音没选完时不搜）
+  const [hitId, setHitId] = useState<string | null>(null);
+  const query = showList ? typed.trim() : "";
+  const hits = findHits(live.visible, query);
+  const current = Math.max(0, hits.indexOf(hitId ?? ""));
+  const related = (list: RankedQuestion[]) =>
+    query ? list.filter((q) => relates(q, query, hits)) : list;
+  const shownWaiting = related(waiting);
+  const shownAnswered = related(items.filter((q) => q.done));
+  const script = live.visible.map((s) => s.original).join("\n");
+
+  // 开始讲以后，上一次的搜索和定位都清掉。
+  useEffect(() => {
+    if (showList) return;
+    setFocus(null);
+    setDraft("");
+    setTyped("");
+    setHitId(null);
+  }, [showList]);
+
+  // 正在讲时跟着最新一句走；如果演讲者自己往上翻了，就不打扰。
+  const count = live.visible.length;
+  const before = live.visible[count - 2]?.id;
+  const newest = live.visible[count - 1]?.id;
+  useEffect(() => {
+    if (showList || !before || !newest) return;
+    const box = rows.current[before]?.getBoundingClientRect();
+    if (box && box.bottom > 0 && box.top < window.innerHeight)
+      rows.current[newest]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // 只在出现新的一句时检查一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newest]);
+
+  function search(text: string, startAt?: string) {
+    setTyped(text);
+    setFocus(null);
+    const found = findHits(live.visible, text.trim());
+    const first = startAt && found.includes(startAt) ? startAt : found[0];
+    setHitId(first ?? null);
+    if (first) scrollTo(first);
+  }
+  function step(by: number) {
+    if (!hits.length) return;
+    const id = hits[(current + by + hits.length) % hits.length];
+    setHitId(id);
+    setFocus(null);
     setTab("transcript");
+    scrollTo(id);
+  }
+  function pick(word: string, seg: string) {
+    setDraft(word);
+    setTab("transcript");
+    search(word, seg);
+  }
+  function locate(q: RankedQuestion) {
+    // 针对某一段提的，直接去那一段；直接提的，用问题里的词去稿子里找。
+    const words = q.direct ? keywords(q, script) : q.term ? [q.term] : [];
+    const found = q.direct ? bestPassage(live.visible, words, q.seg) : q.seg;
+    const seg = found ?? q.seg;
+    const text = live.visible.find((x) => x.id === seg)?.original ?? "";
+    const matched = words.filter((w) => splitBy(text, [w]).some((x) => x.hit));
+    setFocus({
+      q,
+      seg,
+      words,
+      note: !q.direct
+        ? undefined
+        : found
+          ? "根据「" + matched.join("」「") + "」找到这一段"
+          : "稿子里没有相同的词，这是提问时正讲到的地方",
+    });
+    setDraft("");
+    setTyped("");
+    setTab("transcript");
+    scrollTo(seg);
+  }
+  function scrollTo(id: string) {
     // 等手机上的“文字稿”标签显示出来后再滚动。
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
-        rows.current[q.seg]?.scrollIntoView({
+        rows.current[id]?.scrollIntoView({
           behavior: "smooth",
           block: "center",
         }),
@@ -56,25 +141,43 @@ export function LiveSpeaker() {
   }
   function question(q: RankedQuestion) {
     const done = q.done;
+    const seg = live.visible.find((s) => s.id === q.seg);
+    const words = q.direct ? keywords(q, script) : [];
     return (
       <li
         key={q.id}
         className={
-          "lv-q" + (done ? " done" : "") + (focus?.id === q.id ? " on" : "")
+          "lv-q" + (done ? " done" : "") + (focus?.q.id === q.id ? " on" : "")
         }
       >
         <b className="lv-q-n" aria-hidden="true">
           +{q.people}
         </b>
-        <button className="lv-q-body" onClick={() => locate(q)}>
-          <strong>{q.text}</strong>
-          <span>
-            {q.people} 人想问
-            {q.term && " · " + q.term}
-            {q.sample && " · 示例"}
-          </span>
-          <q>{live.visible.find((s) => s.id === q.seg)?.original}</q>
-        </button>
+        <div className="lv-q-main">
+          <button className="lv-q-body" onClick={() => locate(q)}>
+            <strong>{q.text}</strong>
+            <span>
+              {q.people} 人想问
+              {q.direct ? " · 直接提问" : seg && " · 针对 " + clock(seg.at) + " 这段"}
+              {q.sample && " · 示例"}
+            </span>
+            {!q.direct && <q>{seg?.original}</q>}
+          </button>
+          {words.length > 0 && (
+            <div className="lv-words">
+              {words.map((w) => (
+                <button
+                  key={w}
+                  aria-label={"在文字稿里找「" + w + "」"}
+                  aria-pressed={query === w}
+                  onClick={() => pick(w, q.seg)}
+                >
+                  <Search size={13} /> {w}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button
           className="lv-check"
           aria-pressed={done}
@@ -87,10 +190,10 @@ export function LiveSpeaker() {
     );
   }
 
-  if (showStart)
+  if (live.phase === "waiting")
     return (
       <main className="lv lv-speaker">
-        <Start live={live} speaker onEnter={enter} />
+        <Start speaker />
       </main>
     );
   return (
@@ -186,11 +289,11 @@ export function LiveSpeaker() {
           aria-pressed={tab === "questions"}
           onClick={() => setTab("questions")}
         >
-          问题 {waiting.length > 0 && waiting.length}
+          问题 {shownWaiting.length > 0 && shownWaiting.length}
         </button>
       </div>
 
-      <div className={"lv-desk show-" + tab}>
+      <div className={"lv-desk show-" + tab + (showList ? " answering" : "")}>
         <section className="lv-script" aria-label="文字稿">
           {isMic && (
             <div className="lv-micinfo">
@@ -208,25 +311,12 @@ export function LiveSpeaker() {
           )}
           {live.visible.map((seg, i) => {
             const first = i === 0 || live.visible[i - 1].part !== seg.part;
-            const count = waiting.filter((q) => q.seg === seg.id).length;
+            const asked = waiting.filter(
+              (q) => !q.direct && q.seg === seg.id,
+            ).length;
             const focused = focus?.seg === seg.id;
-            const [likes, hearts] = (["like", "heart"] as const).map(
-              (kind, k) =>
-                (live.reactions[seg.id + ":" + kind]?.length ?? 0) +
-                (seg.ready ? (SAMPLE_LIKES[seg.id]?.[k] ?? 0) : 0),
-            );
-            const taps = [...termByName.keys()]
-              .map((name) => {
-                const key = seg.id + ":" + name;
-                return {
-                  name,
-                  n:
-                    (live.taps[key]?.length ?? 0) +
-                    (seg.ready ? (SAMPLE_TAPS[key] ?? 0) : 0),
-                };
-              })
-              .filter((t) => t.n > 0)
-              .sort((a, b) => b.n - a.n)[0];
+            const here = focused || (!focus && hits[current] === seg.id);
+            const marks = query ? [query] : focused ? focus.words : [];
             return (
               <div key={seg.id}>
                 {first && seg.part >= 0 && (
@@ -236,52 +326,41 @@ export function LiveSpeaker() {
                   ref={(el) => {
                     rows.current[seg.id] = el;
                   }}
-                  className={"lv-row" + (focused ? " focused" : "")}
+                  className={"lv-row" + (here ? " focused" : "")}
                 >
                   <time>{clock(seg.at)}</time>
                   <div>
                     <p>
-                      {splitTerms(seg.shown).map((piece, k) =>
-                        focused && focus?.term === piece ? (
-                          <mark key={k}>{piece}</mark>
+                      {splitBy(seg.shown, marks).map((piece, k) =>
+                        piece.hit ? (
+                          <mark key={k}>{piece.text}</mark>
                         ) : (
-                          <span key={k}>{piece}</span>
+                          <span key={k}>{piece.text}</span>
                         ),
                       )}
                       {seg.typing && <i className="lv-caret" />}
                     </p>
                     {focused && focus && (
-                      <p className="lv-row-q">{focus.text}</p>
+                      <p className="lv-row-q">
+                        {focus.q.text}
+                        {focus.note && <small>{focus.note}</small>}
+                      </p>
                     )}
-                    <div className="lv-meta">
-                      {count > 0 && (
+                    {showList && asked > 0 && (
+                      <div className="lv-meta">
                         <button
                           onClick={() => {
-                            const q = waiting.find((x) => x.seg === seg.id);
-                            if (q) setFocus(q);
-                            setPeek(true);
+                            const q = waiting.find(
+                              (x) => !x.direct && x.seg === seg.id,
+                            );
+                            if (q) locate(q);
                             setTab("questions");
                           }}
                         >
-                          {count} 个问题
+                          {asked} 个问题
                         </button>
-                      )}
-                      {taps && (
-                        <span>
-                          {taps.n} 人点开「{taps.name}」
-                        </span>
-                      )}
-                      {likes > 0 && (
-                        <span aria-label={likes + " 个赞"}>
-                          <ThumbsUp size={14} /> {likes}
-                        </span>
-                      )}
-                      {hearts > 0 && (
-                        <span aria-label={hearts + " 个比心"}>
-                          <Heart size={14} /> {hearts}
-                        </span>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </article>
               </div>
@@ -306,9 +385,13 @@ export function LiveSpeaker() {
             <>
               <div className="lv-q-head">
                 <h2>
-                  {waiting.length
-                    ? waiting.length + " 个问题等你解答"
-                    : "没有待解答的问题"}
+                  {query
+                    ? shownWaiting.length
+                      ? `${shownWaiting.length} 个问题和「${query}」有关`
+                      : `没有和「${query}」有关的问题`
+                    : waiting.length
+                      ? waiting.length + " 个问题等你解答"
+                      : "没有待解答的问题"}
                 </h2>
                 {!resting && (
                   <button className="lv-quiet" onClick={() => setPeek(false)}>
@@ -316,20 +399,78 @@ export function LiveSpeaker() {
                   </button>
                 )}
               </div>
-              {waiting.length > 0 && (
-                <p className="lv-hint">按想问的人数排序，点问题会定位到原话。</p>
+              {shownWaiting.length > 0 && (
+                <p className="lv-hint">想问的人多的排在前面。点一下，就能找到对应的原话。</p>
               )}
-              <ul>{waiting.map(question)}</ul>
-              {answered.length > 0 && (
+              <ul>{shownWaiting.map(question)}</ul>
+              {shownAnswered.length > 0 && (
                 <details>
-                  <summary>已解答 {answered.length} 个</summary>
-                  <ul>{answered.map(question)}</ul>
+                  <summary>已解答 {shownAnswered.length} 个</summary>
+                  <ul>{shownAnswered.map(question)}</ul>
                 </details>
               )}
             </>
           )}
         </aside>
       </div>
+      {showList && live.visible.length > 0 && (
+        <form
+          className="lv-search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            step(1);
+          }}
+        >
+          <label>
+            <Search size={18} />
+            <input
+              value={draft}
+              placeholder="输入关键词，找到你讲过的地方"
+              aria-label="搜索讲过的内容"
+              enterKeyHint="search"
+              autoComplete="off"
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (!(e.nativeEvent as InputEvent).isComposing)
+                  search(e.target.value);
+              }}
+              onCompositionEnd={(e) => search(e.currentTarget.value)}
+            />
+            {draft && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                onClick={() => {
+                  setDraft("");
+                  search("");
+                }}
+              >
+                <X size={17} />
+              </button>
+            )}
+          </label>
+          {query && (
+            <div className="lv-found">
+              <span role="status">
+                {hits.length
+                  ? `讲过 ${hits.length} 处，第 ${current + 1} 处`
+                  : `还没讲到「${query}」`}
+              </span>
+              {hits.length > 1 && (
+                <>
+                  <button type="button" aria-label="上一处" onClick={() => step(-1)}>
+                    <ChevronUp size={20} />
+                  </button>
+                  <button type="button" aria-label="下一处" onClick={() => step(1)}>
+                    <ChevronDown size={20} />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </form>
+      )}
     </main>
   );
 }

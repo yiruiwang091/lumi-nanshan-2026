@@ -31,7 +31,7 @@ import {
   type RankedQuestion,
   type Reaction,
 } from "./store";
-import { MicNote, Start, useHome } from "./Start";
+import { MicNote, Start, useLeave } from "./Start";
 import { startMic, stopMic } from "./mic";
 import "./live.css";
 
@@ -124,7 +124,8 @@ function QuestionList({
 
 export function LiveListener() {
   const live = useLive();
-  const { showStart, leave, enter } = useHome(live);
+  const leave = useLeave(live);
+  const showStart = live.phase === "waiting";
   const ranked = rankQuestions(live);
   const myNotes = useNotes();
   const [major, setMajor] = useState(
@@ -183,7 +184,7 @@ export function LiveListener() {
     const value = text.trim();
     if (!value || !segId) return;
     if (mode === "ask") {
-      actions.ask(segId, value, open?.term);
+      actions.ask(segId, value, open?.term, !open && !target);
       setToast("已经记下，不显示名字，别人也能 +1");
     } else {
       notes.add(segId, value);
@@ -229,7 +230,7 @@ export function LiveListener() {
   if (showStart)
     return (
       <main className="lv lv-listener">
-        <Start live={live} onEnter={enter} />
+        <Start />
       </main>
     );
   return (

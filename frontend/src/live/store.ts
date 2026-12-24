@@ -9,6 +9,7 @@ export type Question = {
   term?: string;
   text: string;
   from: string;
+  direct?: boolean; // 直接提的，没有指定是哪一段；seg 只表示提问时讲到哪里
 };
 export type Reaction = "like" | "heart";
 type Shared = {
@@ -176,6 +177,7 @@ export type RankedQuestion = {
   seg: string;
   text: string;
   term?: string;
+  direct: boolean;
   people: number;
   sample: boolean;
   voted: boolean;
@@ -187,7 +189,7 @@ export function rankQuestions(live: Live): RankedQuestion[] {
   const order = new Map(live.visible.map((s, i) => [s.id, i]));
   const ready = new Set(live.visible.filter((s) => s.ready).map((s) => s.id));
   const build = (
-    q: { id: string; seg: string; text: string; term?: string },
+    q: { id: string; seg: string; text: string; term?: string; direct?: boolean },
     base: number,
     voters: string[],
     from?: string,
@@ -196,6 +198,7 @@ export function rankQuestions(live: Live): RankedQuestion[] {
     seg: q.seg,
     text: q.text,
     term: q.term,
+    direct: !!q.direct,
     people: base + voters.length,
     sample: from === undefined,
     voted: voters.includes(ME),
@@ -265,9 +268,9 @@ export const actions = {
     write(NOTES_KEY, []);
     write(KEY, EMPTY);
   },
-  ask: (seg: string, text: string, term?: string) =>
+  ask: (seg: string, text: string, term?: string, direct = false) =>
     update((s) => ({
-      questions: [...s.questions, { id: newId(), seg, text, term, from: ME }],
+      questions: [...s.questions, { id: newId(), seg, text, term, direct, from: ME }],
     })),
   // +1 和撤回是同一件事：加上或收回自己这一票。没有人想问时，问题就删掉。
   toggleVote: (id: string) =>

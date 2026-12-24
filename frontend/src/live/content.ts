@@ -18,6 +18,7 @@ export type SampleQuestion = {
   seg: string;
   text: string;
   people: number;
+  direct?: boolean;
   term?: string;
 };
 
@@ -213,10 +214,10 @@ export const TERMS: Term[] = [
 // 其他听众的示例互动，方便一个人也能看到效果。
 export const SAMPLE_QUESTIONS: SampleQuestion[] = [
   { id: "x1", seg: "s2", term: "叠加态", people: 4, text: "“两种可能同时存在”，是不是只是我们不知道是哪一种？" },
-  { id: "x2", seg: "s3", people: 2, text: "一看结果就定下来了，那还怎么用它来计算？" },
+  { id: "x2", seg: "s3", direct: true, people: 2, text: "一看结果就定下来了，那还怎么用它来计算？" },
   { id: "x3", seg: "s5", term: "概率幅", people: 3, text: "为什么概率还能互相抵消？" },
   { id: "x4", seg: "s6", people: 2, text: "它会让现在的银行密码变得不安全吗？" },
-  { id: "x5", seg: "s8", people: 3, text: "要多少个量子比特，才能合成一个可靠的？" },
+  { id: "x5", seg: "s8", direct: true, people: 3, text: "要多少个量子比特，才能合成一个可靠的？" },
 ];
 export const SAMPLE_LIKES: Record<string, [number, number]> = {
   s1: [3, 1],
@@ -226,16 +227,6 @@ export const SAMPLE_LIKES: Record<string, [number, number]> = {
   s6: [5, 2],
   s8: [4, 3],
 };
-export const SAMPLE_TAPS: Record<string, number> = {
-  "s1:量子比特": 7,
-  "s2:叠加态": 9,
-  "s3:坍缩": 4,
-  "s4:量子纠缠": 6,
-  "s5:概率幅": 8,
-  "s7:退相干": 5,
-  "s8:逻辑量子比特": 4,
-};
-
 export const termByName = new Map(TERMS.map((t) => [t.name, t]));
 const pattern = new RegExp(
   "(" +
