@@ -88,7 +88,7 @@ function Wordmark() {
         <i />
       </span>
       <strong>
-        LUMI<span> 灵犀</span>
+        致知<span> LUMI</span>
       </strong>
     </Link>
   );

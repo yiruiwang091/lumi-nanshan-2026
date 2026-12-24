@@ -31,7 +31,6 @@ import { enterRoom, joinRoom } from "./room";
 import "./live.css";
 
 type Mode = "ask" | "note";
-const majorName = (id: string) => MAJORS.find((m) => m.id === id)?.zh ?? id;
 type Open = { seg: string; term: string } | null;
 
 function Original({
@@ -354,10 +353,7 @@ export function LiveListener() {
                 {/* 没有实际内容的话（比如“我们看下一页”），AI 返回空，就不显示。 */}
                 {live.ai && !(seg.state === "ready" && !seg.plain) && (
                   <div className="lv-box">
-                    <h3 className="lv-tag plain">
-                      大白话
-                      {seg.state === "ready" && seg.major && " · " + majorName(seg.major)}
-                    </h3>
+                    <h3 className="lv-tag plain">大白话</h3>
                     <p
                       className={
                         "lv-plain" + (seg.state === "ready" ? "" : " pending")

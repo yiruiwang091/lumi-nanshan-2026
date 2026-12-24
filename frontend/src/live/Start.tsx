@@ -132,7 +132,7 @@ export function useLeave(live: Live) {
 function Scene() {
   return (
     <>
-      <strong className="lv-brand">Lumi 灵犀</strong>
+      <strong className="lv-brand">致知 LUMI</strong>
       <div className="lv-scene">
         <Orb />
         <ul className="lv-voices">
