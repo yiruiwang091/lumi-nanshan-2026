@@ -44,6 +44,7 @@ class Settings:
     base_url: str = DEFAULT_BASE_URL
     text_model: str = DEFAULT_TEXT_MODEL
     asr_model: str = DEFAULT_ASR_MODEL
+    streaming_asr_model: str = "fun-asr-realtime"
     request_timeout_seconds: int = 60
     # Base64 expands bytes by roughly 4/3. Seven million source bytes remains
     # below Qwen ASR's documented 10 MB encoded-input limit.
@@ -68,6 +69,7 @@ class Settings:
             base_url=os.getenv("DASHSCOPE_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
             text_model=os.getenv("DASHSCOPE_TEXT_MODEL", DEFAULT_TEXT_MODEL),
             asr_model=os.getenv("DASHSCOPE_ASR_MODEL", DEFAULT_ASR_MODEL),
+            streaming_asr_model=os.getenv("DASHSCOPE_STREAMING_ASR_MODEL", "fun-asr-realtime"),
             request_timeout_seconds=_as_positive_int("LUMI_REQUEST_TIMEOUT_SECONDS", 60),
             max_audio_bytes=_as_positive_int("LUMI_MAX_AUDIO_BYTES", 7_000_000),
             max_transcript_chars=_as_positive_int("LUMI_MAX_TRANSCRIPT_CHARS", 60_000),
