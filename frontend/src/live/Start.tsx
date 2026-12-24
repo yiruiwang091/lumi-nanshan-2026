@@ -1,9 +1,12 @@
-import { useEffect } from "react";
-import { ArrowLeft, Headphones, Mic, Play, Presentation, RotateCcw } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, Headphones, Mic, Play, Presentation, QrCode, RotateCcw, X } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { Link, useNavigate } from "react-router-dom";
+import { useLanOrigin } from "../session";
 import { Orb } from "../visuals";
-import { ME, actions, useLive, type Live } from "./store";
-import { startMic, stopMic, useMicError, vendor } from "./mic";
+import { actions, useLive, type Live } from "./store";
+import { startMic, stopAnyMic, stopMic, useMicError, useMicHere, vendor } from "./mic";
+import { createRoom, enterRoom, joinRoom, useAiReady, useNotice, useRoom } from "./room";
 import "./live.css";
 
 // 各行各业的人听讲时都有过的瞬间，飘进圆球，变成一句“听懂了”。
@@ -18,25 +21,109 @@ const VOICES = [
 
 export function MicNote() {
   const error = useMicError();
+  const ai = useAiReady();
   return error ? (
     <p className="lv-error" role="alert">
       {error}
     </p>
   ) : (
     <p className="lv-privacy">
-      用麦克风时，声音会发给{vendor}的语音服务转成文字，Lumi 不保存录音。
+      {ai
+        ? "用麦克风时，声音会发给阿里云，转成文字并变成大白话，Lumi 不保存录音。"
+        : `用麦克风时，声音会发给${vendor}的语音服务转成文字，Lumi 不保存录音。`}
     </p>
+  );
+}
+
+// 后端的提醒，比如号码不对、连接断开。
+export function Notice() {
+  const notice = useNotice();
+  const room = useRoom();
+  const text =
+    notice || (room?.link === "lost" && !room.ended ? "连接断开了，正在重新连接…" : "");
+  return text ? (
+    <p className="lv-error" role="alert">
+      {text}
+    </p>
+  ) : null;
+}
+
+// 场次号：平时只是标题旁边的一个小按钮，点开才有二维码。
+export function RoomCode() {
+  const room = useRoom();
+  const origin = useLanOrigin();
+  const [open, setOpen] = useState(false);
+  if (!room || room.ended) return null;
+  return (
+    <span className="lv-room">
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        <QrCode size={14} /> 场次 {room.code}
+      </button>
+      {open && (
+        <span className="lv-room-card" role="dialog" aria-label="邀请听众">
+          <button className="lv-close" aria-label="关闭" onClick={() => setOpen(false)}>
+            <X size={18} />
+          </button>
+          <span className="lv-qr">
+            <QRCodeSVG value={origin + "/live/listener?room=" + room.code} size={148} />
+          </span>
+          <strong>{room.code}</strong>
+          <small>手机连同一个 Wi-Fi 后扫码，或在听众页输入这个号码。</small>
+        </span>
+      )}
+    </span>
+  );
+}
+
+function JoinByCode() {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (code.length !== 6 || busy) return;
+    setBusy(true);
+    await joinRoom(code);
+    setBusy(false);
+  }
+  return (
+    <form className="lv-join" onSubmit={submit}>
+      <input
+        value={code}
+        inputMode="numeric"
+        autoComplete="off"
+        aria-label="场次号"
+        placeholder="有场次号？输入 6 位数字"
+        onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+      />
+      <button disabled={code.length !== 6 || busy}>进入</button>
+    </form>
+  );
+}
+function OpenRoom() {
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      className="lv-quiet"
+      onClick={() =>
+        createRoom()
+          .then(() => enterRoom("presenter"))
+          .catch(() => setFailed(true))
+      }
+    >
+      {failed ? "没有连上后端，点这里再试一次" : "先不讲，拿场次号让听众进场"}
+    </button>
   );
 }
 
 // 返回到选身份的画面：先暂停，内容、提问和笔记都留着。
 export function useLeave(live: Live) {
   const navigate = useNavigate();
+  const here = useMicHere();
   return (canStopOthers: boolean) => {
     if (live.phase === "speaking") {
       if (live.mode === "sample") actions.pause(live.elapsed);
-      else if (live.mic === ME) stopMic();
-      else if (canStopOthers) actions.stopAnyMic();
+      else if (here) stopMic();
+      else if (canStopOthers) stopAnyMic();
     }
     navigate("/live");
   };
@@ -66,7 +153,7 @@ export function LiveHome() {
     window.scrollTo(0, 0);
     stopMic();
   }, []);
-  const kept = live.phase !== "waiting";
+  const kept = !!live.room || live.phase !== "waiting";
   return (
     <main className="lv lv-speaker">
       <section className="lv-start">
@@ -106,13 +193,15 @@ export function Start({ speaker = false }: { speaker?: boolean }) {
           : "他讲他的专业，你听你的大白话。"}
       </p>
       <div className="lv-start-actions">
-        <button className="lv-primary" onClick={startMic}>
+        <button className="lv-primary" onClick={() => startMic(speaker ? "presenter" : "listener")}>
           <Mic size={19} /> 打开麦克风，开始{speaker ? "讲" : "听"}
         </button>
         <button className="lv-secondary" onClick={actions.play}>
           <Play size={18} /> {speaker ? "播放示例" : "先看示例"}
         </button>
       </div>
+      {speaker ? <OpenRoom /> : <JoinByCode />}
+      <Notice />
       <MicNote />
       <Link className="lv-back lv-switch" to="/live">
         <ArrowLeft size={17} /> 你现在是{speaker ? "演讲者" : "听众"}，重新选

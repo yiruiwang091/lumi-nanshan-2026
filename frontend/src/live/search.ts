@@ -1,5 +1,5 @@
 // 演讲者页的搜索：在讲过的话里找关键词，并从听众的问题里挑出可以点的词。
-import { splitTerms, termByName } from "./content";
+import type { Glossary } from "./content";
 import type { LiveSegment, RankedQuestion } from "./store";
 
 const has = (text: string | null | undefined, query: string) =>
@@ -43,10 +43,10 @@ const segmenter =
   "Segmenter" in Intl ? new Intl.Segmenter("zh", { granularity: "word" }) : null;
 
 // 难词优先，其次是问题里出现、演讲者也确实讲过的词。最多三个。
-export function keywords(q: RankedQuestion, script: string): string[] {
+export function keywords(q: RankedQuestion, script: string, terms: Glossary): string[] {
   const words = [
     ...(q.term ? [q.term] : []),
-    ...splitTerms(q.text).filter((w) => termByName.has(w)),
+    ...terms.split(q.text).filter((w) => terms.byName.has(w)),
     ...(segmenter
       ? [...segmenter.segment(q.text)].filter((w) => w.isWordLike).map((w) => w.segment)
       : []),

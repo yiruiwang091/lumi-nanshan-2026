@@ -13,15 +13,14 @@ import {
 } from "lucide-react";
 import { PARTS, TITLE } from "./content";
 import {
-  ME,
   actions,
   clock,
-  rankQuestions,
   useLive,
   type RankedQuestion,
 } from "./store";
-import { MicNote, Start, useLeave } from "./Start";
-import { startMic, stopMic } from "./mic";
+import { MicNote, Notice, RoomCode, Start, useLeave } from "./Start";
+import { startMic, stopAnyMic } from "./mic";
+import { enterRoom, leaveRoom, presenterKey } from "./room";
 import { bestPassage, findHits, keywords, relates, splitBy } from "./search";
 import "./live.css";
 
@@ -38,8 +37,14 @@ export function LiveSpeaker() {
   const [tab, setTab] = useState<"questions" | "transcript">("transcript");
   const rows = useRef<Record<string, HTMLElement | null>>({});
 
+  // 有演讲者凭证才能进这个面板；只是听众的话，先离开那一场，再重新开始。
+  useEffect(() => {
+    if (presenterKey()) void enterRoom("presenter");
+    else leaveRoom();
+  }, []);
+
   const isMic = live.mode === "mic";
-  const items = rankQuestions(live);
+  const items = live.questions;
   const waiting = items.filter((q) => !q.done);
   const resting = live.phase !== "speaking";
   // 两种状态：正在讲时只留稿子；停下来答疑时才有问题和搜索。
@@ -102,7 +107,7 @@ export function LiveSpeaker() {
   }
   function locate(q: RankedQuestion) {
     // 针对某一段提的，直接去那一段；直接提的，用问题里的词去稿子里找。
-    const words = q.direct ? keywords(q, script) : q.term ? [q.term] : [];
+    const words = q.direct ? keywords(q, script, live.terms) : q.term ? [q.term] : [];
     const found = q.direct ? bestPassage(live.visible, words, q.seg) : q.seg;
     const seg = found ?? q.seg;
     const text = live.visible.find((x) => x.id === seg)?.original ?? "";
@@ -142,7 +147,7 @@ export function LiveSpeaker() {
   function question(q: RankedQuestion) {
     const done = q.done;
     const seg = live.visible.find((s) => s.id === q.seg);
-    const words = q.direct ? keywords(q, script) : [];
+    const words = q.direct ? keywords(q, script, live.terms) : [];
     return (
       <li
         key={q.id}
@@ -190,7 +195,7 @@ export function LiveSpeaker() {
     );
   }
 
-  if (live.phase === "waiting")
+  if (live.phase === "waiting" && !live.room)
     return (
       <main className="lv lv-speaker">
         <Start speaker />
@@ -214,7 +219,11 @@ export function LiveSpeaker() {
             {(isMic
                   ? live.phase === "speaking"
                     ? "正在听"
-                    : "已暂停"
+                    : live.phase === "waiting"
+                      ? "还没开始"
+                      : live.phase === "ended"
+                        ? "已结束"
+                        : "已暂停"
                   : PARTS[live.part]) +
                 " · " +
                 clock(live.elapsed)}
@@ -222,23 +231,20 @@ export function LiveSpeaker() {
           <span className="lv-sample">
             {isMic ? "麦克风实时内容" : "示例内容"}
           </span>
+          <RoomCode />
         </div>
         <div className="lv-controls">
           {live.phase === "speaking" && (
             <button
               className="lv-secondary"
               onClick={() =>
-                !isMic
-                  ? actions.pause(live.elapsed)
-                  : live.mic === ME
-                    ? stopMic()
-                    : actions.stopAnyMic()
+                isMic ? stopAnyMic() : actions.pause(live.elapsed)
               }
             >
               <Pause size={17} /> 暂停
             </button>
           )}
-          {live.phase === "paused" && (
+          {(live.phase === "paused" || live.phase === "waiting") && (
             <>
               {isMic && (
                 <button
@@ -253,9 +259,10 @@ export function LiveSpeaker() {
               )}
               <button
                 className="lv-primary"
-                onClick={isMic ? startMic : actions.play}
+                onClick={isMic ? () => startMic("presenter") : actions.play}
               >
-                {isMic ? <Mic size={17} /> : <Play size={17} />} 继续讲
+                {isMic ? <Mic size={17} /> : <Play size={17} />}{" "}
+                {live.phase === "waiting" ? "开始讲" : "继续讲"}
               </button>
             </>
           )}
@@ -297,16 +304,25 @@ export function LiveSpeaker() {
         <section className="lv-script" aria-label="文字稿">
           {isMic && (
             <div className="lv-micinfo">
-              <p>
-                <strong>还没接上 AI：</strong>
-                现在只能记录原话。接上后，大白话会显示在听众页，这里仍然只显示你的原话。
-              </p>
+              {!live.ai && (
+                <p>
+                  <strong>还没填阿里云密钥：</strong>
+                  现在只能记录原话。填好后，大白话会显示在听众页，这里仍然只显示你的原话。
+                </p>
+              )}
+              <Notice />
               <MicNote />
             </div>
           )}
           {isMic && live.visible.length === 0 && (
             <p className="lv-hearing">
-              {live.phase === "speaking" ? "正在听，请开始讲…" : "已暂停。"}
+              {live.phase === "speaking"
+                ? "正在听，请开始讲…"
+                : live.phase === "waiting"
+                  ? "点上面的场次号，可以让听众先进来。准备好了就点“开始讲”。"
+                  : live.phase === "ended"
+                    ? "这一场已经结束。"
+                    : "已暂停。"}
             </p>
           )}
           {live.visible.map((seg, i) => {

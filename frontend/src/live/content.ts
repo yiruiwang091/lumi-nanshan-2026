@@ -1,4 +1,4 @@
-// 示例讲解内容。接上后端后，这个文件由实时识别和 AI 结果代替。
+// 示例讲解内容。现场讲解的内容来自后端（见 room.ts），不会用到这里的大白话。
 export type Term = {
   name: string;
   en: string;
@@ -227,13 +227,14 @@ export const SAMPLE_LIKES: Record<string, [number, number]> = {
   s6: [5, 2],
   s8: [4, 3],
 };
-export const termByName = new Map(TERMS.map((t) => [t.name, t]));
-const pattern = new RegExp(
-  "(" +
-    TERMS.map((t) => t.name)
-      .sort((a, b) => b.length - a.length)
-      .join("|") +
-    ")",
-);
-// 长词优先，所以“物理量子比特”不会被拆成“量子比特”。
-export const splitTerms = (text: string) => text.split(pattern).filter(Boolean);
+export type Glossary = { byName: Map<string, Term>; split: (text: string) => string[] };
+export function glossary(terms: Term[]): Glossary {
+  const byName = new Map(terms.map((t) => [t.name, t]));
+  if (!terms.length) return { byName, split: (text) => [text] };
+  const names = [...byName.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp("(" + names.join("|") + ")", "g");
+  return { byName, split: (text) => text.split(pattern).filter(Boolean) };
+}
+export const SAMPLE_GLOSSARY = glossary(TERMS);

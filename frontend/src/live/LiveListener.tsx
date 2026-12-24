@@ -13,26 +13,21 @@ import {
   X,
 } from "lucide-react";
 import { MAJORS } from "../session";
-import {
-  PARTS,
-  SAMPLE_LIKES,
-  TITLE,
-  splitTerms,
-  termByName,
-} from "./content";
+import { useSearchParams } from "react-router-dom";
+import { PARTS, TITLE, type Glossary } from "./content";
 import {
   ME,
   actions,
   notes,
-  rankQuestions,
   useLive,
   useNotes,
   type LiveSegment,
   type RankedQuestion,
   type Reaction,
 } from "./store";
-import { MicNote, Start, useLeave } from "./Start";
-import { startMic, stopMic } from "./mic";
+import { MicNote, Notice, Start, useLeave } from "./Start";
+import { startMic, stopMic, useMicHere } from "./mic";
+import { enterRoom, joinRoom } from "./room";
 import "./live.css";
 
 type Mode = "ask" | "note";
@@ -40,17 +35,19 @@ type Open = { seg: string; term: string } | null;
 
 function Original({
   seg,
+  terms,
   open,
   onTerm,
 }: {
   seg: LiveSegment;
+  terms: Glossary;
   open: Open;
   onTerm: (term: string) => void;
 }) {
   return (
     <p className="lv-original">
-      {splitTerms(seg.shown).map((piece, i) =>
-        termByName.has(piece) ? (
+      {terms.split(seg.shown).map((piece, i) =>
+        terms.byName.has(piece) ? (
           <button
             key={i}
             className={
@@ -125,8 +122,10 @@ function QuestionList({
 export function LiveListener() {
   const live = useLive();
   const leave = useLeave(live);
-  const showStart = live.phase === "waiting";
-  const ranked = rankQuestions(live);
+  const micHere = useMicHere();
+  const showStart = live.phase === "waiting" && !live.room;
+  const ranked = live.questions;
+  const [params, setParams] = useSearchParams();
   const myNotes = useNotes();
   const [major, setMajor] = useState(
     () => localStorage.getItem("lumi.live.major") ?? "general",
@@ -142,7 +141,19 @@ export function LiveListener() {
   const latest = live.visible.at(-1);
   const segId = open?.seg ?? target ?? latest?.id;
   const targetSeg = live.visible.find((s) => s.id === segId);
-  const term = open ? termByName.get(open.term) : undefined;
+  const term = open ? live.terms.byName.get(open.term) : undefined;
+
+  const byMajor =
+    term && (term.byMajor?.[major] ?? live.room?.byMajor[term.name + ":" + major]);
+
+  // 扫码进来时网址里带着场次号；进场后去掉，刷新时靠凭证回到同一场。
+  useEffect(() => {
+    const code = params.get("room");
+    if (!code) void enterRoom("listener");
+    else void joinRoom(code).then(() => setParams({}, { replace: true }));
+    // 只在打开页面时做一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 自动跟随最新内容；往上翻时停下来，不打断阅读。
   useEffect(() => {
@@ -184,7 +195,7 @@ export function LiveListener() {
     const value = text.trim();
     if (!value || !segId) return;
     if (mode === "ask") {
-      actions.ask(segId, value, open?.term, !open && !target);
+      if (!actions.ask(segId, value, open?.term, !open && !target)) return;
       setToast("已经记下，不显示名字，别人也能 +1");
     } else {
       notes.add(segId, value);
@@ -194,16 +205,13 @@ export function LiveListener() {
     setTarget(null);
   }
   function withdraw(q: RankedQuestion) {
-    actions.toggleVote(q.id);
+    if (!actions.toggleVote(q.id)) return;
     setToast(
       q.people > 1 ? "已撤回。还有别人想问，所以问题会保留" : "提问已撤回",
     );
   }
   function reaction(seg: string, kind: Reaction) {
-    const people = live.reactions[seg + ":" + kind] ?? [];
-    const mine = people.includes(ME);
-    const count =
-      people.length + (SAMPLE_LIKES[seg]?.[kind === "like" ? 0 : 1] ?? 0);
+    const { count, mine } = live.reactions(seg)[kind];
     const Icon = kind === "like" ? ThumbsUp : Heart;
     return (
       <button
@@ -250,7 +258,7 @@ export function LiveListener() {
           <h1>{isMic ? "现场讲解" : TITLE}</h1>
         </div>
         {/* 演讲者那边在收音时，听众不能替 TA 停掉。 */}
-        {live.phase === "speaking" && (!isMic || live.mic === ME) && (
+        {live.phase === "speaking" && (!isMic || micHere) && (
           <button
             className="lv-secondary"
             onClick={() => (isMic ? stopMic() : actions.pause(live.elapsed))}
@@ -258,10 +266,10 @@ export function LiveListener() {
             <Pause size={17} /> 暂停
           </button>
         )}
-        {live.phase === "paused" && (
+        {live.phase === "paused" && (!isMic || live.room?.canSpeak) && (
           <button
             className="lv-primary"
-            onClick={isMic ? startMic : actions.play}
+            onClick={isMic ? () => startMic("listener") : actions.play}
           >
             {isMic ? <Mic size={17} /> : <Play size={17} />} 继续
           </button>
@@ -278,6 +286,7 @@ export function LiveListener() {
             value={major}
             onChange={(e) => {
               setMajor(e.target.value);
+              if (open) actions.tapTerm(open.seg, open.term, e.target.value);
               localStorage.setItem("lumi.live.major", e.target.value);
             }}
           >
@@ -292,16 +301,25 @@ export function LiveListener() {
 
       {isMic && (
         <section className="lv-micinfo">
-          <p>
-            <strong>还没接上 AI：</strong>
-            现在只能把听到的话写成文字，不会变成大白话。发光的词也只认识提前准备好的量子计算词汇。
-          </p>
-          <MicNote />
+          {!live.ai && live.room?.loaded && (
+            <p>
+              <strong>还没填阿里云密钥：</strong>
+              现在只能把听到的话写成文字，不会变成大白话。发光的词也只认识提前准备好的量子计算词汇。
+            </p>
+          )}
+          <Notice />
+          {live.room?.canSpeak && <MicNote />}
           {live.visible.length === 0 && (
             <p className="lv-hearing">
-              {live.phase === "speaking"
-                ? "正在听，说一句话试试…"
-                : "已暂停，点“继续”接着听。"}
+              {!live.room?.loaded
+                ? "正在进入…"
+                : live.phase === "speaking"
+                  ? "正在听…"
+                  : live.phase === "waiting"
+                    ? "已进入场次 " + live.room.code + "，演讲者还没开始。"
+                    : live.phase === "ended"
+                      ? "这场讲解已经结束。"
+                      : "已暂停。"}
             </p>
           )}
         </section>
@@ -326,34 +344,47 @@ export function LiveListener() {
                 <h3 className="lv-tag">演讲者原话</h3>
                 <Original
                   seg={seg}
+                  terms={live.terms}
                   open={open}
                   onTerm={(name) => {
                     setOpen({ seg: seg.id, term: name });
-                    actions.tapTerm(seg.id, name);
+                    actions.tapTerm(seg.id, name, major);
                   }}
                 />
-                {!isMic && (
+                {/* 没有实际内容的话（比如“我们看下一页”），AI 返回空，就不显示。 */}
+                {live.ai && !(seg.state === "ready" && !seg.plain) && (
                   <div className="lv-box">
                     <h3 className="lv-tag plain">大白话</h3>
-                    <p className={"lv-plain" + (seg.ready ? "" : " pending")}>
-                      {seg.ready
+                    <p
+                      className={
+                        "lv-plain" + (seg.state === "ready" ? "" : " pending")
+                      }
+                    >
+                      {seg.state === "ready"
                         ? seg.plain
-                        : seg.typing
+                        : seg.state === "typing"
                           ? "等这句说完…"
-                          : "正在变成大白话…"}
+                          : seg.state === "failed"
+                            ? "AI 这次没有成功，请先看上面的原话。"
+                            : "正在变成大白话…"}
                     </p>
-                    {seg.ready && seg.corrected && (
+                    {seg.state === "ready" && seg.corrected && (
                       <p className="lv-corrected">
                         演讲者中途改口，这里只写最后的意思
                       </p>
                     )}
+                    {seg.state === "ready" && seg.unsure && (
+                      <p className="lv-corrected">
+                        这里可能需要跟演讲者确认：{seg.unsure}
+                      </p>
+                    )}
                   </div>
                 )}
-                {isMic && seg.id === latest?.id && (
+                {!live.ai && seg.id === latest?.id && (
                   <div className="lv-box">
                     <h3 className="lv-tag plain">大白话</h3>
                     <p className="lv-plain pending">
-                      还没接上 AI，所以这里暂时是空的。不是出错了，上面的原话仍会照常记录。
+                      还没填阿里云密钥，所以这里暂时是空的。不是出错了，上面的原话仍会照常记录。
                     </p>
                   </div>
                 )}
@@ -415,7 +446,7 @@ export function LiveListener() {
       {isMic && live.phase === "paused" && (
         <section className="lv-break">
           <button className="lv-quiet" onClick={actions.restart}>
-            清空内容，回到开始界面
+            {live.room?.canSpeak ? "清空内容，回到开始界面" : "离开这场讲解"}
           </button>
         </section>
       )}
@@ -423,7 +454,7 @@ export function LiveListener() {
         <section className="lv-break">
           <p>讲解结束了。你可以往上翻，回看内容和自己的笔记。</p>
           <button className="lv-quiet" onClick={actions.restart}>
-            示例：清空并重新开始
+            {isMic ? "回到开始界面" : "示例：清空并重新开始"}
           </button>
         </section>
       )}
@@ -452,16 +483,18 @@ export function LiveListener() {
               {term.name} <small>{term.en}</small>
             </h2>
             <p className="lv-explain">{term.plain}</p>
-            {term.byMajor?.[major] && (
+            {byMajor && (
               <p className="lv-bymajor">
                 <b>结合你的专业</b>
-                {term.byMajor[major]}
+                {byMajor}
               </p>
             )}
-            <details key={term.name}>
-              <summary>想再准确一点</summary>
-              <p>{term.precise}</p>
-            </details>
+            {term.precise && (
+              <details key={term.name}>
+                <summary>想再准确一点</summary>
+                <p>{term.precise}</p>
+              </details>
+            )}
           </section>
         )}
           <form className="lv-composer" onSubmit={submit}>

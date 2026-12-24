@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "./session";
 
-function encodePCM(samples: Float32Array, rate: number): ArrayBuffer {
+export function encodePCM(samples: Float32Array, rate: number): ArrayBuffer {
   const size = Math.floor((samples.length * 16000) / rate);
   const result = new Int16Array(size);
   for (let i = 0; i < size; i++) {

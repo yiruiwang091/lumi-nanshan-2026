@@ -1,7 +1,18 @@
-// 示例版的数据同步：同一个浏览器里的多个标签页共用 localStorage。
-// 接上后端后，用现有的 WebSocket 会话代替这个文件即可，页面不用重写。
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { PARTS, SAMPLE_QUESTIONS, SEGMENTS } from "./content";
+// 页面用的数据都从这里拿。有两种来源：
+// 1. 示例：在浏览器里播放，同一个浏览器的标签页共用 localStorage。
+// 2. 现场讲解：来自后端的场次（room.ts），不同手机和电脑实时同步。
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  PARTS,
+  SAMPLE_GLOSSARY,
+  SAMPLE_LIKES,
+  SAMPLE_QUESTIONS,
+  SEGMENTS,
+  glossary,
+  type Glossary,
+} from "./content";
+import { getRoom, leaveRoom, send, useRoom, type Room } from "./room";
+import { endRoom } from "./mic";
 
 export type Question = {
   id: string;
@@ -13,10 +24,6 @@ export type Question = {
 };
 export type Reaction = "like" | "heart";
 type Shared = {
-  mode: "sample" | "mic";
-  mic: string | null; // 正在收音的标签页
-  spoken: { id: string; text: string; at: number }[];
-  partial: { id: string; text: string; at: number } | null;
   part: number;
   base: number;
   startedAt: number | null;
@@ -29,13 +36,9 @@ type Shared = {
 };
 export type Note = { id: string; seg: string; text: string; from?: string };
 
-const KEY = "lumi.live.v2";
+const KEY = "lumi.live.v3";
 const NOTES_KEY = "lumi.live.notes.v1"; // 只有听众页读取，演讲者页不会用到
 const EMPTY: Shared = {
-  mode: "sample",
-  mic: null,
-  spoken: [],
-  partial: null,
   part: 0,
   base: 0,
   startedAt: null,
@@ -74,7 +77,6 @@ export function subscribe(listener: () => void) {
   };
 }
 const shared = () => read(KEY, EMPTY);
-export const getShared = shared;
 const update = (change: (s: Shared) => Partial<Shared>) => {
   const s = shared();
   write(KEY, { ...s, ...change(s) });
@@ -109,29 +111,40 @@ export type LiveSegment = {
   id: string;
   part: number;
   original: string;
-  plain: string | null; // 麦克风内容要接上 AI 后才有大白话
+  plain: string;
+  // off：没有接上 AI；failed：AI 这次没有成功。两种都不能用示例内容顶替。
+  state: "typing" | "working" | "ready" | "failed" | "off";
   corrected?: boolean;
+  unsure?: string | null;
   at: number;
   shown: string;
   typing: boolean;
-  ready: boolean;
+  ready: boolean; // 原话已经完整，可以点赞、提问、记笔记
+};
+export type Reacted = Record<Reaction, { count: number; mine: boolean }>;
+export type Live = {
+  mode: "sample" | "mic";
+  room: Room | null;
+  ai: boolean;
+  part: number;
+  phase: Phase;
+  elapsed: number;
+  visible: LiveSegment[];
+  terms: Glossary;
+  questions: RankedQuestion[];
+  reactions: (seg: string) => Reacted;
 };
 const seconds = (s: Shared) =>
   s.base + (s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0);
+const NONE: Reacted = {
+  like: { count: 0, mine: false },
+  heart: { count: 0, mine: false },
+};
 
-export function useLive() {
-  const s = useSyncExternalStore(subscribe, shared);
-  const [, tick] = useState(0);
-  const isMic = s.mode === "mic";
-  const limit = isMic ? Infinity : partEnd[s.part];
-  const raw = seconds(s);
-  const elapsed = Math.max(0, Math.min(limit, raw));
+function sampleLive(s: Shared): Live & { running: boolean } {
+  const limit = partEnd[s.part];
+  const elapsed = Math.max(0, Math.min(limit, seconds(s)));
   const running = s.startedAt !== null && elapsed < limit;
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => tick((v) => v + 1), 100);
-    return () => clearInterval(timer);
-  }, [running]);
   const phase: Phase = !s.begun
     ? "waiting"
     : elapsed >= limit
@@ -141,36 +154,108 @@ export function useLive() {
       : running
         ? "speaking"
         : "paused";
-  const visible: LiveSegment[] = isMic
-    ? [...s.spoken, ...(s.partial ? [s.partial] : [])].map((x) => ({
-        id: x.id,
-        part: -1,
-        original: x.text,
-        plain: null,
-        at: x.at,
-        shown: x.text,
-        typing: x === s.partial,
-        ready: x !== s.partial,
-      }))
-    : s.begun
-    ? SEGMENTS.flatMap((seg, i) => {
+  const visible: LiveSegment[] = !s.begun
+    ? []
+    : SEGMENTS.flatMap((seg, i) => {
         const t = TIMELINE[i];
         if (elapsed < t.start || seg.part > s.part) return [];
         const chars = Math.ceil((elapsed - t.start) * CHARS_PER_SECOND);
+        const typing = elapsed < t.end;
+        const ready = elapsed >= t.plainAt;
         return [
           {
             ...seg,
             at: t.start,
             shown: seg.original.slice(0, chars),
-            typing: elapsed < t.end,
-            ready: elapsed >= t.plainAt,
-          },
+            typing,
+            ready,
+            state: ready ? "ready" : typing ? "typing" : "working",
+          } as LiveSegment,
         ];
-      })
-    : [];
-  return { ...s, elapsed, phase, visible };
+      });
+  return {
+    mode: "sample",
+    room: null,
+    ai: true,
+    part: s.part,
+    phase,
+    elapsed,
+    running,
+    visible,
+    terms: SAMPLE_GLOSSARY,
+    questions: rank(sampleQuestions(s, visible), visible),
+    reactions: (seg) => {
+      const one = (kind: Reaction) => {
+        const people = s.reactions[seg + ":" + kind] ?? [];
+        return {
+          count: people.length + (SAMPLE_LIKES[seg]?.[kind === "like" ? 0 : 1] ?? 0),
+          mine: people.includes(ME),
+        };
+      };
+      return { like: one("like"), heart: one("heart") };
+    },
+  };
 }
-export type Live = ReturnType<typeof useLive>;
+
+function roomLive(room: Room, terms: Glossary): Live & { running: boolean } {
+  const visible = room.segments.map(
+    (x): LiveSegment => ({
+      id: x.id,
+      part: -1,
+      original: x.text,
+      plain: x.plain,
+      state: x.state === "speaking" ? "typing" : x.state,
+      corrected: x.corrected,
+      unsure: x.unsure,
+      at: x.at,
+      shown: x.text,
+      typing: x.state === "speaking",
+      ready: x.state !== "speaking",
+    }),
+  );
+  return {
+    mode: "mic",
+    room,
+    ai: room.ai,
+    part: 0,
+    phase: room.ended
+      ? "ended"
+      : !room.begun
+        ? "waiting"
+        : room.running
+          ? "speaking"
+          : "paused",
+    elapsed: room.elapsed + (room.running ? (Date.now() - room.since) / 1000 : 0),
+    running: room.running,
+    visible,
+    terms,
+    questions: rank(
+      room.questions.map((q) => ({ ...q, term: q.term ?? undefined, sample: false })),
+      visible,
+    ),
+    reactions: (seg) => room.reactions[seg] ?? NONE,
+  };
+}
+
+export function useLive(): Live {
+  const s = useSyncExternalStore(subscribe, shared);
+  const room = useRoom();
+  const [, tick] = useState(0);
+  const segments = room?.segments;
+  const ai = room?.ai;
+  // 解释过的词，后面再出现也会发光。没有接上 AI 时，只认识提前准备的词。
+  const terms = useMemo(
+    () => (ai && segments ? glossary(segments.flatMap((x) => x.terms)) : SAMPLE_GLOSSARY),
+    [segments, ai],
+  );
+  const live = room ? roomLive(room, terms) : sampleLive(s);
+  useEffect(() => {
+    if (!live.running) return;
+    const timer = setInterval(() => tick((v) => v + 1), 100);
+    return () => clearInterval(timer);
+  }, [live.running]);
+  return live;
+}
 
 export type RankedQuestion = {
   id: string;
@@ -185,9 +270,17 @@ export type RankedQuestion = {
   done: boolean;
 };
 // 所有问题按想问的人数从高到低排；人数一样时，先讲到的在前。
-export function rankQuestions(live: Live): RankedQuestion[] {
-  const order = new Map(live.visible.map((s, i) => [s.id, i]));
-  const ready = new Set(live.visible.filter((s) => s.ready).map((s) => s.id));
+function rank(questions: RankedQuestion[], visible: LiveSegment[]) {
+  const order = new Map(visible.map((s, i) => [s.id, i]));
+  return questions
+    .filter((q) => order.has(q.seg))
+    .sort(
+      (a, b) =>
+        b.people - a.people || (order.get(a.seg) ?? 0) - (order.get(b.seg) ?? 0),
+    );
+}
+function sampleQuestions(s: Shared, visible: LiveSegment[]): RankedQuestion[] {
+  const ready = new Set(visible.filter((x) => x.ready).map((x) => x.id));
   const build = (
     q: { id: string; seg: string; text: string; term?: string; direct?: boolean },
     base: number,
@@ -203,77 +296,46 @@ export function rankQuestions(live: Live): RankedQuestion[] {
     sample: from === undefined,
     voted: voters.includes(ME),
     mine: from === ME && voters.includes(ME),
-    done: live.done.includes(q.id),
+    done: s.done.includes(q.id),
   });
   return [
     ...SAMPLE_QUESTIONS.filter((q) => ready.has(q.seg)).map((q) =>
-      build(q, q.people, live.votes?.[q.id] ?? []),
+      build(q, q.people, s.votes?.[q.id] ?? []),
     ),
-    ...live.questions
-      .filter((q) => order.has(q.seg))
-      .map((q) => build(q, 0, live.votes?.[q.id] ?? [q.from], q.from)),
-  ].sort(
-    (a, b) =>
-      b.people - a.people || (order.get(a.seg) ?? 0) - (order.get(b.seg) ?? 0),
-  );
+    ...s.questions.map((q) => build(q, 0, s.votes?.[q.id] ?? [q.from], q.from)),
+  ];
 }
 
 export const actions = {
   play: () => update(() => ({ begun: true, startedAt: Date.now() })),
   pause: (elapsed: number) => update(() => ({ base: elapsed, startedAt: null })),
-  micOn: () =>
-    update((s) => ({
-      mode: "mic",
-      mic: ME,
-      begun: true,
-      base: s.mode === "mic" ? seconds(s) : 0,
-      startedAt: Date.now(),
-    })),
-  micOff: () => {
-    if (shared().mic === ME) actions.stopAnyMic();
-  },
-  // 演讲者可以停掉另一个标签页里的麦克风；那个标签页发现后会停止收音。
-  stopAnyMic: () =>
-    update((s) => ({
-      mic: null,
-      base: seconds(s),
-      startedAt: null,
-      spoken: s.partial ? [...s.spoken, s.partial] : s.spoken,
-      partial: null,
-    })),
-  hearing: (text: string) =>
-    update((s) => ({
-      partial: text
-        ? { id: s.partial?.id ?? newId(), at: s.partial?.at ?? seconds(s), text }
-        : null,
-    })),
-  // 说完的句子沿用听写时的编号，这样中途提的问题不会丢。
-  heard: (text: string) => {
-    if (text)
-      update((s) => ({
-        spoken: [
-          ...s.spoken,
-          { id: s.partial?.id ?? newId(), at: s.partial?.at ?? seconds(s), text },
-        ],
-        partial: null,
-      }));
-  },
   nextPart: () =>
     update((s) => {
       const part = Math.min(PARTS.length - 1, s.part + 1);
       const first = SEGMENTS.findIndex((x) => x.part === part);
       return { part, base: TIMELINE[first].start, startedAt: Date.now() };
     }),
+  // 演讲者清空时，这一场就结束，后端也会删掉内容；听众只是自己离开。
   restart: () => {
+    const room = getRoom();
+    if (room) {
+      if (room.canSpeak && !room.ended) endRoom();
+      leaveRoom();
+      return;
+    }
     write(NOTES_KEY, []);
     write(KEY, EMPTY);
   },
-  ask: (seg: string, text: string, term?: string, direct = false) =>
+  ask: (seg: string, text: string, term?: string, direct = false) => {
+    if (getRoom()) return send("live_ask", { seg, text, term, direct });
     update((s) => ({
       questions: [...s.questions, { id: newId(), seg, text, term, direct, from: ME }],
-    })),
+    }));
+    return true;
+  },
   // +1 和撤回是同一件事：加上或收回自己这一票。没有人想问时，问题就删掉。
-  toggleVote: (id: string) =>
+  toggleVote: (id: string) => {
+    if (getRoom()) return send("live_vote", { id });
     update((s) => {
       const own = s.questions.find((q) => q.id === id);
       const old = s.votes?.[id] ?? (own ? [own.from] : []);
@@ -285,19 +347,31 @@ export const actions = {
             ? s.questions.filter((q) => q.id !== id)
             : s.questions,
       };
-    }),
-  toggleDone: (id: string) =>
+    });
+    return true;
+  },
+  toggleDone: (id: string) => {
+    if (getRoom()) return void send("live_done", { id });
     update((s) => ({
       done: s.done.includes(id) ? s.done.filter((x) => x !== id) : [...s.done, id],
-    })),
-  react: (seg: string, kind: Reaction) =>
+    }));
+  },
+  react: (seg: string, kind: Reaction) => {
+    if (getRoom()) return void send("live_react", { seg, kind });
     update((s) => {
       const key = seg + ":" + kind;
       const old = s.reactions[key] ?? [];
       const next = old.includes(ME) ? old.filter((x) => x !== ME) : [...old, ME];
       return { reactions: { ...s.reactions, [key]: next } };
-    }),
-  tapTerm: (seg: string, term: string) => {
+    });
+  },
+  tapTerm: (seg: string, term: string, major: string) => {
+    const room = getRoom();
+    if (room) {
+      if (room.ai && major !== "general" && !room.byMajor[term + ":" + major])
+        send("live_major", { term, major });
+      return;
+    }
     const key = seg + ":" + term;
     const old = shared().taps[key] ?? [];
     if (!old.includes(ME))

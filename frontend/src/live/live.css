@@ -996,3 +996,84 @@
   font-size: 14px;
   text-decoration: none;
 }
+
+/* ---------- 场次号：平时不显眼，点开才有二维码 ---------- */
+.lv-room {
+  position: relative;
+  margin-left: 10px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.lv .lv-room > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+}
+.lv-room-card {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 240px;
+  padding: 46px 18px 18px;
+  text-align: center;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+.lv-room-card strong {
+  font-size: 24px;
+  letter-spacing: 0.12em;
+  color: var(--ink);
+}
+.lv-room-card small {
+  line-height: 1.5;
+}
+.lv-room-card .lv-close {
+  top: 2px;
+  right: 2px;
+}
+@media (max-width: 700px) {
+  .lv-room-card {
+    position: fixed;
+    top: 110px;
+    left: calc(50% - 120px);
+  }
+}
+.lv-qr {
+  display: block;
+  padding: 10px;
+  background: #fff;
+  border-radius: 8px;
+  line-height: 0;
+}
+.lv-join {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.lv .lv-join input {
+  width: 200px;
+  min-height: 44px;
+  background: none;
+  border: 0;
+  outline: 0;
+  font-size: 16px;
+}
+.lv-join:focus-within {
+  border-color: var(--blue);
+}
+.lv .lv-join button {
+  min-width: 48px;
+  color: var(--blue);
+}
+.lv .lv-join button:disabled {
+  color: var(--soft);
+}
